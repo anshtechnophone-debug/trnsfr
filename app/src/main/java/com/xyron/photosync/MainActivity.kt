@@ -210,57 +210,15 @@ class MainActivity : ComponentActivity() {
                 val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
                 completed = items.count { prefs.getBoolean(uploadKey(it), false) }
                 progress.progress = (completed * 100 / items.size)
-                var index = 0
-                var lastAlbumAt = 0L
-
-                while (index < items.size) {
-                    val current = items[index]
-                    if (prefs.getBoolean(uploadKey(current), false)) {
-                        index++
-                        continue
+                for ((index, item) in items.withIndex()) {
+                    if (prefs.getBoolean(uploadKey(item), false)) continue
+                    status.text = "Sending ${index + 1}/${items.size}: ${item.name}"
+                    withContext(Dispatchers.IO) { uploadWithRetry(item) }
+                    check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
+                        "Uploaded, but couldn't save resume progress"
                     }
-
-                    if (current.mime.startsWith("image/")) {
-                        val batch = mutableListOf<MediaItem>()
-                        var cursor = index
-                        while (cursor < items.size && batch.size < 10) {
-                            val candidate = items[cursor]
-                            if (!candidate.mime.startsWith("image/")) break
-                            if (!prefs.getBoolean(uploadKey(candidate), false)) batch.add(candidate)
-                            cursor++
-                        }
-
-                        if (batch.size >= 2) {
-                            val wait = 1100L - (System.currentTimeMillis() - lastAlbumAt)
-                            if (lastAlbumAt > 0L && wait > 0L) Thread.sleep(wait)
-                            status.text = "Sending photo album: ${batch.size} photos…"
-                            lastAlbumAt = System.currentTimeMillis()
-                            withContext(Dispatchers.IO) { uploadBatchWithRetry(batch) }
-                            val editor = prefs.edit()
-                            batch.forEach { editor.putBoolean(uploadKey(it), true) }
-                            check(editor.commit()) { "Uploaded album, but couldn't save resume progress" }
-                            completed += batch.size
-                            progress.progress = (completed * 100 / items.size)
-                        } else {
-                            status.text = "Sending ${index + 1}/${items.size}: ${current.name}"
-                            withContext(Dispatchers.IO) { uploadWithRetry(current) }
-                            check(prefs.edit().putBoolean(uploadKey(current), true).commit()) {
-                                "Uploaded, but couldn't save resume progress"
-                            }
-                            completed++
-                            progress.progress = (completed * 100 / items.size)
-                        }
-                        index = cursor
-                    } else {
-                        status.text = "Sending ${index + 1}/${items.size}: ${current.name}"
-                        withContext(Dispatchers.IO) { uploadWithRetry(current) }
-                        check(prefs.edit().putBoolean(uploadKey(current), true).commit()) {
-                            "Uploaded, but couldn't save resume progress"
-                        }
-                        completed++
-                        progress.progress = (completed * 100 / items.size)
-                        index++
-                    }
+                    completed++
+                    progress.progress = (completed * 100 / items.size)
                 }
                 status.text = "Transfer complete. $completed/${items.size} files are saved in Telegram."
                 send.text = "Send again"
@@ -298,57 +256,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         throw lastError ?: java.io.IOException("Upload failed")
-    }
-
-    private fun uploadBatchWithRetry(batch: List<MediaItem>) {
-        var lastError: Exception? = null
-        for (attempt in 0 until 5) {
-            try {
-                uploadBatch(batch)
-                return
-            } catch (e: Exception) {
-                lastError = e
-                val retryable = e is java.io.IOException ||
-                    (e.message?.startsWith("HTTP 408") == true) ||
-                    (e.message?.startsWith("HTTP 429") == true) ||
-                    (e.message?.startsWith("HTTP 5") == true)
-                if (!retryable || attempt == 4) throw e
-                Thread.sleep(2000L * (1L shl attempt))
-            }
-        }
-        throw lastError ?: java.io.IOException("Album upload failed")
-    }
-
-    private fun uploadBatch(batch: List<MediaItem>) {
-        require(batch.size in 2..10) { "Photo albums must contain 2 to 10 photos" }
-        val tempFiles = mutableListOf<File>()
-        try {
-            val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-            for (item in batch) {
-                val safeName = item.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val temp = File(cacheDir, "album_" + System.nanoTime() + "_" + safeName)
-                contentResolver.openInputStream(item.uri)?.use { input ->
-                    temp.outputStream().use { output -> input.copyTo(output) }
-                } ?: error("Cannot read " + item.name)
-                tempFiles.add(temp)
-                body.addFormDataPart("categories", item.category)
-                body.addFormDataPart("files", item.name, temp.asRequestBody(item.mime.toMediaType()))
-            }
-            val request = Request.Builder().url(apiBase + "/v1/upload-batch")
-                .post(body.build()).build()
-            http.newCall(request).execute().use { response ->
-                val result = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw java.io.IOException("HTTP ${response.code}: " + result.take(300))
-                }
-                val json = JSONObject(result)
-                if (!json.optBoolean("ok", false)) {
-                    throw java.io.IOException("Album upload was not confirmed")
-                }
-            }
-        } finally {
-            tempFiles.forEach { it.delete() }
-        }
     }
 
     private fun upload(item: MediaItem) {
