@@ -14,6 +14,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -31,14 +32,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewView: PreviewView
     private lateinit var status: TextView
     private var imageCapture: ImageCapture? = null
-    private val cameraPermission = 41
+    private val requestCameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startCamera() else status.text = "Camera permission denied. You can enable it in Android Settings."
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildScreen()
         if (hasCameraPermission()) startCamera() else {
             status.text = "Camera permission is required to take a photo."
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), cameraPermission)
+            requestCameraPermission.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -86,17 +89,6 @@ class MainActivity : ComponentActivity() {
     private fun hasCameraPermission() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == cameraPermission && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            startCamera()
-        } else if (requestCode == cameraPermission) {
-            status.text = "Camera permission denied. You can enable it in Android Settings."
-        }
-    }
 
     private fun startCamera() {
         status.text = "Starting camera…"
