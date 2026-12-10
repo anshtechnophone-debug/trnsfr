@@ -20,7 +20,7 @@ load_dotenv("/opt/xyron-photosync/.env")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 OWNER_CHAT_ID = os.getenv("OWNER_CHAT_ID", "").strip()
 MAX_FILE_BYTES = int(os.getenv("MAX_FILE_BYTES", str(45 * 1024 * 1024)))
-DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR.parent / "data" / "photosync.sqlite3")))
+DB_PATH = Path(os.getenv("DB_PATH", "/opt/xyron-photosync/data/photosync.sqlite3"))
 TELEGRAM_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 ALLOWED_EXTENSIONS = {
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".avif", ".bmp",
