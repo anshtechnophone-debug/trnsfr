@@ -1,53 +1,33 @@
 package com.xyron.photosync
 
-import android.Manifest
 import android.app.Activity
-import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
+import android.content.Intent
+import android.database.Cursor
+import android.net.Uri
 import android.os.Bundle
-import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import java.util.Locale
 
-class MainActivity : Activity(), LocationListener {
-    private lateinit var locationManager: LocationManager
-    private lateinit var galleryStatus: TextView
-    private lateinit var locationStatus: TextView
-    private lateinit var locationButton: Button
+class MainActivity : Activity() {
+    private val requestFilesCode = 201
+    private val selectedFiles = linkedMapOf<String, FileItem>()
+    private lateinit var summary: TextView
+    private lateinit var fileList: TextView
 
-    private val mediaRequestCode = 101
-    private val locationRequestCode = 102
-    private val mediaPermissions: Array<String>
-        get() = if (android.os.Build.VERSION.SDK_INT >= 34) {
-            arrayOf(
-                Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO,
-                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
-            )
-        } else if (android.os.Build.VERSION.SDK_INT >= 33) {
-            arrayOf(
-                Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO
-            )
-        } else {
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
+    data class FileItem(val uri: Uri, val name: String, val size: Long)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 42, 28, 28)
+            setPadding(24, 36, 24, 28)
             setBackgroundColor(0xFFFFFFFF.toInt())
         }
 
@@ -59,61 +39,55 @@ class MainActivity : Activity(), LocationListener {
         }
         root.addView(title, matchWidth())
 
-        val subtitle = TextView(this).apply {
-            text = "Choose what this device shares. Nothing is uploaded in this prototype."
-            textSize = 14f
-            setTextColor(0xFF666666.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 28)
-        }
-        root.addView(subtitle, matchWidth())
-
-        val galleryButton = Button(this).apply {
-            text = "Gallery"
-            textSize = 18f
-            setOnClickListener { requestGalleryAccess() }
-        }
-        root.addView(galleryButton, matchWidth())
-
-        galleryStatus = TextView(this).apply {
-            text = "Photos and videos have not been scanned."
-            textSize = 14f
-            setTextColor(0xFF444444.toInt())
-            setPadding(4, 12, 4, 28)
-        }
-        root.addView(galleryStatus, matchWidth())
-
-        val locationTitle = TextView(this).apply {
-            text = "Location sharing"
-            textSize = 19f
-            setTextColor(0xFF171717.toInt())
-        }
-        root.addView(locationTitle, matchWidth())
-
-        locationStatus = TextView(this).apply {
-            text = "Off. Location is not being accessed."
-            textSize = 14f
+        val intro = TextView(this).apply {
+            text = "Select the photos and videos you want to back up. You review every selection before anything is transferred."
+            textSize = 15f
             setTextColor(0xFF555555.toInt())
-            setPadding(4, 10, 4, 12)
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 24)
         }
-        root.addView(locationStatus, matchWidth())
+        root.addView(intro, matchWidth())
 
-        locationButton = Button(this).apply {
-            text = "Enable location"
-            setOnClickListener { enableLocation() }
+        val chooseButton = Button(this).apply {
+            text = "Choose photos and videos"
+            textSize = 16f
+            setOnClickListener { openSystemPicker() }
         }
-        root.addView(locationButton, matchWidth())
+        root.addView(chooseButton, matchWidth())
 
-        val note = TextView(this).apply {
-            text = "Location updates are visible while this screen is open. They are not sent to Telegram yet; a secure backend and device pairing must be configured first. You can stop location access at any time."
+        summary = TextView(this).apply {
+            text = "No files selected."
+            textSize = 15f
+            setTextColor(0xFF222222.toInt())
+            setPadding(4, 20, 4, 8)
+        }
+        root.addView(summary, matchWidth())
+
+        fileList = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF555555.toInt())
+            setPadding(4, 4, 4, 20)
+        }
+        root.addView(fileList, matchWidth())
+
+        val clearButton = Button(this).apply {
+            text = "Clear selection"
+            setOnClickListener {
+                selectedFiles.clear()
+                renderSelection()
+            }
+        }
+        root.addView(clearButton, matchWidth())
+
+        val notice = TextView(this).apply {
+            text = "Privacy: Android's system file picker gives access only to files you select. This build does not upload anything. Transfer will require a separate review and confirmation step."
             textSize = 12f
             setTextColor(0xFF777777.toInt())
-            setPadding(4, 14, 4, 0)
+            setPadding(4, 22, 4, 0)
         }
-        root.addView(note, matchWidth())
+        root.addView(notice, matchWidth())
 
-        val scroll = ScrollView(this).apply { addView(root) }
-        setContentView(scroll)
+        setContentView(ScrollView(this).apply { addView(root) })
     }
 
     private fun matchWidth() = LinearLayout.LayoutParams(
@@ -121,122 +95,91 @@ class MainActivity : Activity(), LocationListener {
         ViewGroup.LayoutParams.WRAP_CONTENT
     )
 
-    private fun requestGalleryAccess() {
-        val missing = mediaPermissions.filter {
-            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (missing.isNotEmpty()) {
-            requestPermissions(missing.toTypedArray(), mediaRequestCode)
-        } else {
-            scanGallery()
-        }
-    }
-
-    private fun scanGallery() {
-        val images = countMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-        val videos = countMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-        galleryStatus.text = "Found $images accessible photos and $videos accessible videos on this device. Nothing has been uploaded."
-    }
-
-    private fun countMedia(uri: android.net.Uri): Int {
-        return try {
-            contentResolver.query(
-                uri,
-                arrayOf(MediaStore.MediaColumns._ID),
-                null,
-                null,
-                null
-            )?.use { cursor -> cursor.count } ?: 0
-        } catch (_: SecurityException) {
-            0
-        }
-    }
-
-    private fun enableLocation() {
-        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!fine && !coarse) {
-            requestPermissions(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                ),
-                locationRequestCode
-            )
-            return
-        }
-        startLocationUpdates()
-    }
-
-    private fun startLocationUpdates() {
-        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val provider = if (fine && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-            LocationManager.GPS_PROVIDER
-        } else {
-            LocationManager.NETWORK_PROVIDER
+    private fun openSystemPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         try {
-            locationManager.requestLocationUpdates(provider, 15000L, 10f, this)
-            locationButton.text = "Stop location sharing"
-            locationButton.setOnClickListener { stopLocationUpdates() }
-            locationStatus.text = "Location permission granted. Waiting for a location update…"
-            val last = locationManager.getLastKnownLocation(provider)
-            if (last != null) onLocationChanged(last)
-        } catch (_: SecurityException) {
-            locationStatus.text = "Location permission is unavailable. Check Android app settings."
+            startActivityForResult(intent, requestFilesCode)
         } catch (_: Exception) {
-            locationStatus.text = "Could not start location updates. Check that location services are enabled."
+            summary.text = "The system file picker is unavailable on this device."
         }
     }
 
-    private fun stopLocationUpdates() {
-        locationManager.removeUpdates(this)
-        locationButton.text = "Enable location"
-        locationButton.setOnClickListener { enableLocation() }
-        locationStatus.text = "Off. Location updates have stopped."
+    @Deprecated("Deprecated Android result API retained for broad device compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != requestFilesCode || resultCode != RESULT_OK || data == null) return
+
+        val uris = linkedSetOf<Uri>()
+        data.data?.let { uris.add(it) }
+        data.clipData?.let { clip ->
+            for (index in 0 until clip.itemCount) {
+                clip.getItemAt(index).uri?.let { uris.add(it) }
+            }
+        }
+
+        for (uri in uris) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Some document providers grant temporary access only.
+            } catch (_: UnsupportedOperationException) {
+                // Provider does not support persistable grants.
+            }
+            readFileInfo(uri)?.let { selectedFiles[uri.toString()] = it }
+        }
+        renderSelection()
     }
 
-    override fun onLocationChanged(location: Location) {
-        locationStatus.text = String.format(
-            Locale.US,
-            "Location access is active on this device.\nLatitude: %.6f\nLongitude: %.6f\nAccuracy: %.0f m\n\nNot transmitted to a server in this prototype.",
-            location.latitude,
-            location.longitude,
-            location.accuracy
-        )
-    }
-
-    @Deprecated("Deprecated by Android; retained for compatibility")
-    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-    override fun onProviderEnabled(provider: String) = Unit
-    override fun onProviderDisabled(provider: String) {
-        runOnUiThread {
-            locationStatus.text = "Location provider disabled. Turn on device location to continue."
+    private fun readFileInfo(uri: Uri): FileItem? {
+        var cursor: Cursor? = null
+        return try {
+            cursor = contentResolver.query(uri, arrayOf(
+                OpenableColumns.DISPLAY_NAME,
+                OpenableColumns.SIZE
+            ), null, null, null)
+            if (cursor == null || !cursor.moveToFirst()) return null
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            val name = if (nameIndex >= 0) cursor.getString(nameIndex) else null
+            val size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else 0L
+            if (name.isNullOrBlank()) null else FileItem(uri, name, size.coerceAtLeast(0L))
+        } catch (_: Exception) {
+            null
+        } finally {
+            cursor?.close()
         }
     }
 
-    override fun onPause() {
-        super.onPause()
-        locationManager.removeUpdates(this)
-        if (::locationButton.isInitialized && locationButton.text == "Stop location sharing") {
-            locationButton.text = "Enable location"
-            locationButton.setOnClickListener { enableLocation() }
-            locationStatus.text = "Paused because the app is no longer in the foreground."
+    private fun renderSelection() {
+        val files = selectedFiles.values.toList()
+        val totalBytes = files.sumOf { it.size }
+        summary.text = "\${files.size} file(s) selected • \${formatSize(totalBytes)}"
+        fileList.text = if (files.isEmpty()) {
+            "Your selected files will appear here."
+        } else {
+            files.take(100).mapIndexed { index, file ->
+                "\${index + 1}. \${file.name} (\${formatSize(file.size)})"
+            }.joinToString("\\n") + if (files.size > 100) "\\n…and \${files.size - 100} more" else ""
         }
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == mediaRequestCode) {
-            scanGallery()
-        } else if (requestCode == locationRequestCode) {
-            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
-            if (granted) startLocationUpdates()
-            else Toast.makeText(this, "Location permission was not granted.", Toast.LENGTH_SHORT).show()
-        }
+    private fun formatSize(bytes: Long): String {
+        if (bytes < 1024L) return "\$bytes B"
+        val units = arrayOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble()
+        var unit = -1
+        do {
+            value /= 1024.0
+            unit++
+        } while (value >= 1024.0 && unit < units.lastIndex)
+        return String.format(Locale.US, "%.1f %s", value, units[unit])
     }
 }
