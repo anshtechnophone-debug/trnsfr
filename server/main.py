@@ -24,7 +24,7 @@ DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR.parent / "data" / "photosync.sq
 TELEGRAM_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 ALLOWED_EXTENSIONS = {
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".avif", ".bmp",
-    ".mp4", ".mov", ".m4v", ".3gp", ".webm", ".mkv", ".avi"
+    ".tif", ".tiff", ".dng", ".raw", ".mp4", ".mov", ".m4v", ".3gp", ".3g2", ".webm", ".mkv", ".avi", ".mpeg", ".mpg", ".wmv", ".flv"
 }
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -147,6 +147,10 @@ async def telegram_poll_loop() -> None:
     offset = None
     timeout = httpx.Timeout(35.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
+        try:
+            await client.post(f"{TELEGRAM_API}/deleteWebhook", json={"drop_pending_updates": False})
+        except Exception as exc:
+            log.error("Could not clear Telegram webhook (%s)", type(exc).__name__)
         while True:
             try:
                 params = {"timeout": 25, "allowed_updates": ["message"]}
@@ -171,12 +175,12 @@ async def telegram_poll_loop() -> None:
                         if text.startswith("/"):
                             try:
                                 await handle_owner_command(client, text)
-                            except Exception:
-                                log.exception("Owner bot command failed")
+                            except Exception as exc:
+                                log.error("Owner bot command failed (%s)", type(exc).__name__)
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                log.exception("Telegram polling error")
+            except Exception as exc:
+                log.error("Telegram polling error (%s)", type(exc).__name__)
                 await asyncio.sleep(5)
 
 
@@ -253,13 +257,15 @@ async def upload_file(file: UploadFile = File(...), authorization: str | None = 
     suffix = Path(filename).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=415, detail="Only common photo and video file types are accepted.")
-    if file.size is not None and file.size > MAX_FILE_BYTES:
-        raise HTTPException(status_code=413, detail=f"File is too large. Limit is {MAX_FILE_BYTES // (1024 * 1024)} MB per file.")
-    if file.size == 0:
-        raise HTTPException(status_code=400, detail="The selected file is empty.")
-
     try:
         await file.seek(0)
+        file.file.seek(0, 2)
+        actual_size = file.file.tell()
+        await file.seek(0)
+        if actual_size > MAX_FILE_BYTES:
+            raise HTTPException(status_code=413, detail=f"File is too large. Limit is {MAX_FILE_BYTES // (1024 * 1024)} MB per file.")
+        if actual_size == 0:
+            raise HTTPException(status_code=400, detail="The selected file is empty.")
         timeout = httpx.Timeout(180.0, connect=15.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
@@ -285,8 +291,8 @@ async def upload_file(file: UploadFile = File(...), authorization: str | None = 
         return {"ok": True, "message": "File delivered to the owner's Telegram chat."}
     except HTTPException:
         raise
-    except httpx.HTTPError:
-        log.exception("Telegram file delivery failed")
+    except httpx.HTTPError as exc:
+        log.error("Telegram file delivery failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=502, detail="Telegram delivery failed. Check file size and network, then retry.")
     finally:
         await file.close()
