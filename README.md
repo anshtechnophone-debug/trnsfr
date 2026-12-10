@@ -1,25 +1,43 @@
-# XYRON PhotoSync
+# XYRON Data Transfer
 
-XYRON PhotoSync is a consent-based Android camera and photo-sharing app.
+Transfer existing media from one Android phone to the configured Telegram destination. The app does not open the camera or capture new pictures. Nothing uploads until the user taps **Send Data** and confirms.
 
-## How it works
+## Transfer order
+1. Camera photos
+2. Camera videos
+3. Screenshots
+4. Other photos
+5. Other videos
 
-1. The app requests Android camera permission.
-2. You open the camera preview and tap **Take Photo**.
-3. You review the captured photo.
-4. Only after tapping **Send** does Android open the share chooser. Choose Telegram and select the intended bot chat yourself.
+The app requests media access, scans accessible MediaStore items, displays the count, and asks for confirmation. Android's selected-media permission may restrict the scan to the items the user selected.
 
-The app does not capture photos automatically, run a background camera, or send anything without a separate tap on **Send**. You can deny or revoke camera permission at any time in Android Settings.
+## Backend
+The FastAPI backend creates short-lived pairing sessions and forwards uploaded files to the configured Telegram chat. The bot token and destination chat ID stay on the backend. Files are temporarily stored and deleted after delivery. Current per-file limit is 49 MiB.
 
-## Telegram bot delivery
+Set server environment variables BOT_TOKEN, OWNER_CHAT_ID, and PAIRING_CODE. The destination account must open the bot and press Start first.
 
-This version uses Android's share sheet. You select Telegram and the bot conversation yourself. It does not contain a Telegram bot token. A direct bot-forwarding integration would require a separate authenticated HTTPS backend; putting a bot token in an APK would expose it to anyone who extracts the app.
+Run:
+```bash
+cd server
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+export BOT_TOKEN='...'
+export OWNER_CHAT_ID='...'
+export PAIRING_CODE='...'
+uvicorn main:app --host 127.0.0.1 --port 8765
+```
+
+Put the API behind valid HTTPS. Never expose plain HTTP publicly or commit real credentials.
+
+## Android
+1. Install the app.
+2. Enter the HTTPS backend URL and pairing code.
+3. Tap **Scan media** and grant the media access you want.
+4. Review the count, tap **Send Data**, and confirm.
+5. Keep the app open while the transfer runs.
+
+Files are sent as Telegram documents to preserve originals. The current client is foreground-only.
 
 ## Build
-
-The workflow at `.github/workflows/android.yml` builds a debug APK on pushes to `main` and on manual workflow dispatch.
-
-1. Open the repository's **Actions** tab.
-2. Select **Build Android APK** and open the latest successful run.
-3. Under **Artifacts**, download `XYRON-PhotoSync-debug-apk`.
-4. Extract the ZIP and install `app-debug.apk` on an Android device.
+GitHub Actions builds a debug APK on pushes to main. Download the APK artifact from the latest successful workflow run.
