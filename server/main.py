@@ -5,7 +5,7 @@ import os
 import secrets
 import sqlite3
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 import httpx
@@ -31,11 +31,15 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("photosync")
 
 
-def db() -> sqlite3.Connection:
+@contextmanager
+def db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, timeout=15)
     connection.row_factory = sqlite3.Row
-    return connection
+    try:
+        yield connection
+    finally:
+        connection.close()
 
 
 def init_db() -> None:
@@ -148,7 +152,7 @@ async def telegram_poll_loop() -> None:
                 params = {"timeout": 25, "allowed_updates": ["message"]}
                 if offset is not None:
                     params["offset"] = offset
-                response = await client.get(f"{TELEGRAM_API}/getUpdates", params=params)
+                response = await client.post(f"{TELEGRAM_API}/getUpdates", json=params)
                 response.raise_for_status()
                 payload = response.json()
                 if not payload.get("ok"):
