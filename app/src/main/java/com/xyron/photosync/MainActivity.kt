@@ -1,182 +1,226 @@
 package com.xyron.photosync
 
 import android.Manifest
-import android.content.ClipData
-import android.content.Intent
+import android.app.AlertDialog
+import android.content.ContentUris
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.ImageCaptureException
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+private data class MediaItem(val uri: Uri, val name: String, val mime: String, val category: String)
 
 class MainActivity : ComponentActivity() {
-    private lateinit var previewView: PreviewView
+    private lateinit var server: EditText
+    private lateinit var pairing: EditText
     private lateinit var status: TextView
-    private var imageCapture: ImageCapture? = null
-    private val requestCameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startCamera() else status.text = "Camera permission denied. You can enable it in Android Settings."
+    private lateinit var progress: ProgressBar
+    private lateinit var send: Button
+    private var items: List<MediaItem> = emptyList()
+    private val http = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS).writeTimeout(180, TimeUnit.SECONDS).build()
+
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (hasMediaAccess()) scanMedia() else status.text = "Media access was not granted."
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        buildScreen()
-        if (hasCameraPermission()) startCamera() else {
-            status.text = "Camera permission is required to take a photo."
-            requestCameraPermission.launch(Manifest.permission.CAMERA)
-        }
-    }
-
-    private fun buildScreen() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setPadding(dp(20), dp(20), dp(20), dp(20))
             setBackgroundColor(0xFFF5F6FA.toInt())
         }
         root.addView(TextView(this).apply {
-            text = "XYRON PhotoSync"
-            textSize = 25f
-            setTextColor(0xFF17182B.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(14))
-        }, matchWidth())
-        previewView = PreviewView(this).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
-        }
-        root.addView(previewView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-        status = TextView(this).apply {
-            text = "Camera is starting…"
-            textSize = 14f
-            setTextColor(0xFF687086.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(8))
-        }
-        root.addView(status, matchWidth())
-        root.addView(Button(this).apply {
-            text = "Take Photo"
-            setOnClickListener { takePhoto() }
-        }, matchWidth())
+            text = "XYRON Data Transfer"; textSize = 25f; gravity = Gravity.CENTER
+            setTextColor(0xFF17182B.toInt()); setPadding(0, dp(8), 0, dp(12))
+        }, full())
         root.addView(TextView(this).apply {
-            text = "Photos are only shared after you review one and tap Send. Nothing is captured or sent in the background."
-            textSize = 12f
+            text = "Transfer existing photos and videos to your Telegram destination."
+            textSize = 14f; gravity = Gravity.CENTER; setTextColor(0xFF687086.toInt())
+        }, full())
+        server = EditText(this).apply { hint = "HTTPS transfer server URL"; singleLine = true }
+        pairing = EditText(this).apply { hint = "Pairing code"; singleLine = true }
+        root.addView(server, full()); root.addView(pairing, full())
+        root.addView(Button(this).apply { text = "Scan media"; setOnClickListener { requestAccess() } }, full())
+        status = TextView(this).apply {
+            text = "Scan your media to see what can be transferred."
+            gravity = Gravity.CENTER; textSize = 14f; setPadding(0, dp(16), 0, dp(10))
+            setTextColor(0xFF34384A.toInt())
+        }
+        root.addView(status, full())
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; visibility = View.GONE
+        }
+        root.addView(progress, full())
+        send = Button(this).apply {
+            text = "Send Data"; isEnabled = false; setOnClickListener { confirmTransfer() }
+        }
+        root.addView(send, full())
+        root.addView(TextView(this).apply {
+            text = "Order: Camera photos → Camera videos → Screenshots → Other photos → Other videos. Nothing uploads until you confirm Send Data."
+            textSize = 12f; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0)
             setTextColor(0xFF687086.toInt())
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(10), dp(8), dp(4))
-        }, matchWidth())
+        }, full())
         setContentView(root)
     }
 
-    private fun hasCameraPermission() =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
+    private fun requestAccess() {
+        if (hasMediaAccess()) { scanMedia(); return }
+        val requested = when {
+            Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        permissions.launch(requested)
+    }
 
-    private fun startCamera() {
-        status.text = "Starting camera…"
-        val providerFuture = ProcessCameraProvider.getInstance(this)
-        providerFuture.addListener({
+    private fun hasMediaAccess(): Boolean {
+        if (Build.VERSION.SDK_INT >= 33) {
+            val image = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+            val video = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+            val selected = Build.VERSION.SDK_INT >= 34 &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+            return image || video || selected
+        }
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun scanMedia() {
+        status.text = "Scanning accessible photos and videos…"
+        lifecycleScope.launch {
+            items = withContext(Dispatchers.IO) { collectMedia() }
+            val photos = items.count { it.mime.startsWith("image/") }
+            val videos = items.count { it.mime.startsWith("video/") }
+            status.text = "Found " + photos + " photos and " + videos + " videos (" + items.size + " files)."
+            send.isEnabled = items.isNotEmpty()
+            if (items.isEmpty()) status.text = "No accessible photos or videos found."
+        }
+    }
+
+    private fun collectMedia(): List<MediaItem> {
+        val found = mutableListOf<MediaItem>()
+        readCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, found)
+        readCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, false, found)
+        return found.sortedBy { order(it.category) }
+    }
+
+    private fun readCollection(uri: Uri, image: Boolean, out: MutableList<MediaItem>) {
+        val columns = mutableListOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE)
+        val pathColumn = if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
+        columns.add(pathColumn)
+        contentResolver.query(uri, columns.toTypedArray(), null, null, MediaStore.MediaColumns.DATE_ADDED + " ASC")?.use { c ->
+            val id = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val name = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val mime = c.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+            val path = c.getColumnIndex(pathColumn)
+            while (c.moveToNext()) {
+                val fileName = c.getString(name) ?: if (image) "photo" else "video"
+                val mimeType = c.getString(mime) ?: if (image) "image/*" else "video/*"
+                val folder = if (path >= 0) c.getString(path).orEmpty().lowercase() else ""
+                val category = when {
+                    image && (folder.contains("screenshot") || fileName.lowercase().contains("screenshot")) -> "screenshots"
+                    folder.contains("dcim/camera") || folder == "dcim/" || folder.endsWith("/camera/") ->
+                        if (image) "camera_photos" else "camera_videos"
+                    image -> "other_photos"
+                    else -> "other_videos"
+                }
+                out.add(MediaItem(ContentUris.withAppendedId(uri, c.getLong(id)), fileName, mimeType, category))
+            }
+        }
+    }
+
+    private fun order(category: String) = when (category) {
+        "camera_photos" -> 0
+        "camera_videos" -> 1
+        "screenshots" -> 2
+        "other_photos" -> 3
+        else -> 4
+    }
+
+    private fun confirmTransfer() {
+        val base = server.text.toString().trim().trimEnd('/')
+        val code = pairing.text.toString().trim()
+        if (!base.startsWith("https://") || code.isBlank()) {
+            status.text = "Enter the HTTPS server URL and pairing code first."; return
+        }
+        AlertDialog.Builder(this).setTitle("Confirm transfer")
+            .setMessage("Send " + items.size + " existing media files to your configured Telegram destination?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Send Data") { _, _ -> beginTransfer(base, code) }.show()
+    }
+
+    private fun beginTransfer(base: String, code: String) {
+        send.isEnabled = false
+        progress.visibility = View.VISIBLE
+        progress.progress = 0
+        lifecycleScope.launch {
             try {
-                val provider = providerFuture.get()
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
+                val token = withContext(Dispatchers.IO) { createSession(base, code) }
+                items.forEachIndexed { index, item ->
+                    status.text = "Transferring " + (index + 1) + "/" + items.size + ": " + item.name
+                    withContext(Dispatchers.IO) { upload(base, token, item) }
+                    progress.progress = ((index + 1) * 100 / items.size)
                 }
-                val captureUseCase = ImageCapture.Builder()
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    .build()
-                imageCapture = captureUseCase
-                provider.unbindAll()
-                provider.bindToLifecycle(
-                    this, CameraSelector.DEFAULT_BACK_CAMERA, preview, captureUseCase
-                )
-                status.text = "Ready. Tap Take Photo when you choose."
-            } catch (error: Exception) {
-                status.text = "Could not start camera: ${error.localizedMessage ?: "unknown error"}"
+                status.text = "Transfer complete. " + items.size + " files sent."
+            } catch (e: Exception) {
+                status.text = "Transfer stopped: " + (e.message ?: "network error") + ". Tap Send Data to retry."
+            } finally { send.isEnabled = items.isNotEmpty() }
+        }
+    }
+
+    private fun createSession(base: String, code: String): String {
+        val body = JSONObject().put("pairing_code", code).toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url(base + "/v1/session").post(body).build()
+        http.newCall(request).execute().use { response ->
+            val result = response.body?.string().orEmpty()
+            if (!response.isSuccessful) error("Pairing failed: " + result)
+            return JSONObject(result).getString("token")
+        }
+    }
+
+    private fun upload(base: String, token: String, item: MediaItem) {
+        val safeName = item.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val temp = File(cacheDir, "media_" + System.nanoTime() + "_" + safeName)
+        try {
+            contentResolver.openInputStream(item.uri)?.use { input ->
+                temp.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Cannot read " + item.name)
+            val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+                .addFormDataPart("category", item.category)
+                .addFormDataPart("file", item.name, temp.asRequestBody(item.mime.toMediaType())).build()
+            val request = Request.Builder().url(base + "/v1/upload")
+                .header("Authorization", "Bearer " + token).post(body).build()
+            http.newCall(request).execute().use { response ->
+                val result = response.body?.string().orEmpty()
+                if (!response.isSuccessful) error("Upload failed: " + result)
             }
-        }, ContextCompat.getMainExecutor(this))
-    }
-
-    private fun takePhoto() {
-        val capture = imageCapture ?: run {
-            status.text = "Camera is not ready yet."
-            return
-        }
-        val folder = File(cacheDir, "photosync").apply { mkdirs() }
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val photo = File(folder, "XYRON_$stamp.jpg")
-        status.text = "Taking photo…"
-        val options = ImageCapture.OutputFileOptions.Builder(photo).build()
-        capture.takePicture(options, ContextCompat.getMainExecutor(this),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    status.text = "Photo ready. Review it before sharing."
-                    showPhotoReview(photo)
-                }
-
-                override fun onError(exception: ImageCaptureException) {
-                    status.text = "Photo failed: ${exception.message ?: "camera error"}"
-                }
-            })
-    }
-
-    private fun showPhotoReview(photo: File) {
-        val bitmap = BitmapFactory.decodeFile(photo.absolutePath)
-        val preview = ImageView(this).apply {
-            adjustViewBounds = true
-            setImageBitmap(bitmap)
-        }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Review photo")
-            .setView(preview)
-            .setMessage("Share this photo only if you want to.")
-            .setNegativeButton("Retake") { _, _ ->
-                photo.delete()
-                status.text = "Ready. Tap Take Photo when you choose."
-            }
-            .setPositiveButton("Send") { _, _ -> sharePhoto(photo) }
-            .setOnCancelListener { photo.delete() }
-            .show()
-    }
-
-    private fun sharePhoto(photo: File) {
-        if (!photo.exists()) {
-            status.text = "Photo is no longer available. Take another photo."
-            return
-        }
-        val uri: Uri = FileProvider.getUriForFile(
-            this, "${packageName}.fileprovider", photo
-        )
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "image/jpeg"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = ClipData.newUri(contentResolver, "XYRON photo", uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        status.text = "Choose Telegram and select your bot chat to send the photo."
-        startActivity(Intent.createChooser(send, "Share photo"))
+        } finally { temp.delete() }
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
-    private fun matchWidth() = LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-    )
+    private fun full() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 }
