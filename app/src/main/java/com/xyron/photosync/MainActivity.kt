@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
     private var items: List<MediaItem> = emptyList()
     private var scanning = false
     private var transferring = false
-    private val apiBase = "https://147.135.130.116.sslip.io"
+    private val apiBase = "https://m9qsr.aiccloud.online"
     private val http = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS).writeTimeout(180, TimeUnit.SECONDS).build()
 
