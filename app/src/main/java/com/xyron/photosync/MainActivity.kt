@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private var deviceToken: String? = null
     @Volatile private var activeConnection: HttpURLConnection? = null
     private val cancelRequested = AtomicBoolean(false)
+    @Volatile private var transferInProgress = false
 
     private lateinit var serverInput: EditText
     private lateinit var codeInput: EditText
@@ -117,6 +118,7 @@ class MainActivity : Activity() {
         val clearButton = Button(this).apply {
             text = "Clear selection"
             setOnClickListener {
+                if (transferInProgress) return@setOnClickListener
                 selectedFiles.clear()
                 renderSelection()
             }
@@ -177,12 +179,13 @@ class MainActivity : Activity() {
     private fun baseUrl(): String? {
         val raw = serverInput.text.toString().trim().trimEnd('/')
         val parsed = try { URL(raw) } catch (_: Exception) { null }
-        if (parsed == null || parsed.protocol != "https" || parsed.host.isBlank() || (parsed.path != "" && parsed.path != "/") || parsed.query != null || parsed.ref != null) return null
+        if (parsed == null || parsed.protocol != "https" || parsed.host.isBlank() || parsed.userInfo != null || (parsed.path != "" && parsed.path != "/") || parsed.query != null || parsed.ref != null) return null
         prefs.edit().putString("server_url", raw).apply()
         return raw
     }
 
     private fun pairDevice() {
+        if (transferInProgress) return
         val base = baseUrl()
         val code = codeInput.text.toString().trim()
         if (base == null) {
@@ -219,6 +222,7 @@ class MainActivity : Activity() {
                 if (token.isBlank()) throw IllegalStateException("Server did not return a device token.")
                 deviceToken = token
                 prefs.edit().putString("device_token", token).apply()
+                runOnUiThread { codeInput.text.clear() }
                 runOnUiThread { renderPairStatus() }
             } catch (e: Exception) {
                 runOnUiThread { pairStatus.text = e.message ?: "Could not pair with the server." }
@@ -240,6 +244,7 @@ class MainActivity : Activity() {
     }
 
     private fun openSystemPicker() {
+        if (transferInProgress) return
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -304,7 +309,7 @@ class MainActivity : Activity() {
 
     private fun updateUploadButton() {
         if (::uploadButton.isInitialized) {
-            uploadButton.isEnabled = !deviceToken.isNullOrBlank() && selectedFiles.isNotEmpty()
+            uploadButton.isEnabled = !transferInProgress && !deviceToken.isNullOrBlank() && selectedFiles.isNotEmpty()
         }
     }
 
@@ -321,6 +326,7 @@ class MainActivity : Activity() {
     }
 
     private fun startUpload(files: List<FileItem>) {
+        if (transferInProgress) return
         val base = baseUrl()
         val token = deviceToken
         if (base == null || token.isNullOrBlank()) {
@@ -328,7 +334,8 @@ class MainActivity : Activity() {
             return
         }
         cancelRequested.set(false)
-        uploadButton.isEnabled = false
+        transferInProgress = true
+        updateUploadButton()
         pairButton.isEnabled = false
         progressBar.visibility = View.VISIBLE
         progressBar.progress = 0
@@ -361,9 +368,11 @@ class MainActivity : Activity() {
                 activeConnection?.disconnect()
                 activeConnection = null
                 runOnUiThread {
-                    uploadButton.isEnabled = selectedFiles.isNotEmpty() && !deviceToken.isNullOrBlank()
+                    transferInProgress = false
+                    updateUploadButton()
                     pairButton.isEnabled = true
                     cancelButton.visibility = View.GONE
+                    progressBar.visibility = View.GONE
                 }
             }
         }
