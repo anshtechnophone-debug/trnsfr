@@ -1,0 +1,23 @@
+[Unit]
+Description=XYRON PhotoSync API and Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=photosync
+Group=photosync
+WorkingDirectory=/opt/xyron-photosync/server
+EnvironmentFile=/opt/xyron-photosync/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/xyron-photosync/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8765 --workers 1
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/xyron-photosync/data
+
+[Install]
+WantedBy=multi-user.target
