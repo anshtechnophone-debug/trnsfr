@@ -60,8 +60,8 @@ class MainActivity : ComponentActivity() {
             text = "Transfer existing photos and videos to your Telegram destination."
             textSize = 14f; gravity = Gravity.CENTER; setTextColor(0xFF687086.toInt())
         }, full())
-        server = EditText(this).apply { hint = "HTTPS transfer server URL"; singleLine = true }
-        pairing = EditText(this).apply { hint = "Pairing code"; singleLine = true }
+        server = EditText(this).apply { hint = "HTTPS transfer server URL"; setSingleLine(true) }
+        pairing = EditText(this).apply { hint = "Pairing code"; setSingleLine(true) }
         root.addView(server, full()); root.addView(pairing, full())
         root.addView(Button(this).apply { text = "Scan media"; setOnClickListener { requestAccess() } }, full())
         status = TextView(this).apply {
