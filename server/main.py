@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 OWNER_CHAT_ID = os.environ["OWNER_CHAT_ID"]
@@ -18,7 +18,7 @@ async def health():
 
 
 @app.post("/v1/upload")
-async def upload_media(request: Request, category: str = Form(...), file: UploadFile = File(...)):
+async def upload_media(category: str = Form(...), file: UploadFile = File(...)):
     allowed = {"camera_photos", "camera_videos", "screenshots", "other_photos", "other_videos"}
     if category not in allowed:
         raise HTTPException(status_code=400, detail="Unknown media category")
@@ -37,7 +37,7 @@ async def upload_media(request: Request, category: str = Form(...), file: Upload
         if total == 0:
             raise HTTPException(status_code=400, detail="Empty file")
 
-        caption = f"XYRON Data Transfer\\nCategory: {category}\\nFile: {file.filename or 'media'}"
+        caption = f"XYRON Data Transfer\nCategory: {category}\nFile: {file.filename or 'media'}"
         telegram_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendDocument"
         with open(temp_path, "rb") as stream:
             async with httpx.AsyncClient(timeout=180) as client:
