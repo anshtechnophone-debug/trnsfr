@@ -71,7 +71,7 @@ class MainActivity : Activity() {
         serverInput = EditText(this).apply {
             hint = "HTTPS server address"
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             setText(prefs.getString("server_url", ""))
             inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
         }
@@ -79,7 +79,7 @@ class MainActivity : Activity() {
         codeInput = EditText(this).apply {
             hint = "One-time pairing code from your Telegram bot"
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
         }
         serverCard.addView(codeInput, matchWidth())
