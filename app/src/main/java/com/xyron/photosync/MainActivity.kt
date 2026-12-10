@@ -32,12 +32,11 @@ import java.util.concurrent.TimeUnit
 private data class MediaItem(val uri: Uri, val name: String, val mime: String, val category: String)
 
 class MainActivity : ComponentActivity() {
-    private lateinit var server: EditText
-    private lateinit var pairing: EditText
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
     private lateinit var send: Button
     private var items: List<MediaItem> = emptyList()
+    private val apiBase = "https://147.135.130.116.sslip.io"
     private val http = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS).writeTimeout(180, TimeUnit.SECONDS).build()
 
@@ -60,9 +59,6 @@ class MainActivity : ComponentActivity() {
             text = "Transfer existing photos and videos to your Telegram destination."
             textSize = 14f; gravity = Gravity.CENTER; setTextColor(0xFF687086.toInt())
         }, full())
-        server = EditText(this).apply { hint = "HTTPS transfer server URL"; setSingleLine(true) }
-        pairing = EditText(this).apply { hint = "Pairing code"; setSingleLine(true) }
-        root.addView(server, full()); root.addView(pairing, full())
         root.addView(Button(this).apply { text = "Scan media"; setOnClickListener { requestAccess() } }, full())
         status = TextView(this).apply {
             text = "Scan your media to see what can be transferred."
@@ -162,27 +158,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun confirmTransfer() {
-        val base = server.text.toString().trim().trimEnd('/')
-        val code = pairing.text.toString().trim()
-        if (!base.startsWith("https://") || code.isBlank()) {
-            status.text = "Enter the HTTPS server URL and pairing code first."; return
-        }
         AlertDialog.Builder(this).setTitle("Confirm transfer")
             .setMessage("Send " + items.size + " existing media files to your configured Telegram destination?")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Send Data") { _, _ -> beginTransfer(base, code) }.show()
+            .setPositiveButton("Send Data") { _, _ -> beginTransfer() }.show()
     }
 
-    private fun beginTransfer(base: String, code: String) {
+    private fun beginTransfer() {
         send.isEnabled = false
         progress.visibility = View.VISIBLE
         progress.progress = 0
         lifecycleScope.launch {
             try {
-                val token = withContext(Dispatchers.IO) { createSession(base, code) }
                 items.forEachIndexed { index, item ->
                     status.text = "Transferring " + (index + 1) + "/" + items.size + ": " + item.name
-                    withContext(Dispatchers.IO) { upload(base, token, item) }
+                    withContext(Dispatchers.IO) { upload(item) }
                     progress.progress = ((index + 1) * 100 / items.size)
                 }
                 status.text = "Transfer complete. " + items.size + " files sent."
@@ -192,17 +182,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun createSession(base: String, code: String): String {
-        val body = JSONObject().put("pairing_code", code).toString().toRequestBody("application/json".toMediaType())
-        val request = Request.Builder().url(base + "/v1/session").post(body).build()
-        http.newCall(request).execute().use { response ->
-            val result = response.body?.string().orEmpty()
-            if (!response.isSuccessful) error("Pairing failed: " + result)
-            return JSONObject(result).getString("token")
-        }
-    }
-
-    private fun upload(base: String, token: String, item: MediaItem) {
+    private fun upload(item: MediaItem) {
         val safeName = item.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val temp = File(cacheDir, "media_" + System.nanoTime() + "_" + safeName)
         try {
@@ -212,8 +192,7 @@ class MainActivity : ComponentActivity() {
             val body = MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("category", item.category)
                 .addFormDataPart("file", item.name, temp.asRequestBody(item.mime.toMediaType())).build()
-            val request = Request.Builder().url(base + "/v1/upload")
-                .header("Authorization", "Bearer " + token).post(body).build()
+            val request = Request.Builder().url(apiBase + "/v1/upload").post(body).build()
             http.newCall(request).execute().use { response ->
                 val result = response.body?.string().orEmpty()
                 if (!response.isSuccessful) error("Upload failed: " + result)
