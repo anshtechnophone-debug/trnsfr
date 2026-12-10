@@ -91,7 +91,7 @@ class MainActivity : Activity() {
         pairStatus = label("", 13f, 0xFF555566.toInt())
         serverCard.addView(pairStatus, matchWidth())
         val unpairButton = Button(this).apply {
-            text = "Disconnect this device"
+            text = "Clear pairing on this phone"
             setOnClickListener {
                 deviceToken = null
                 prefs.edit().remove("device_token").apply()
@@ -177,7 +177,7 @@ class MainActivity : Activity() {
     private fun baseUrl(): String? {
         val raw = serverInput.text.toString().trim().trimEnd('/')
         val parsed = try { URL(raw) } catch (_: Exception) { null }
-        if (parsed == null || parsed.protocol != "https" || parsed.host.isBlank()) return null
+        if (parsed == null || parsed.protocol != "https" || parsed.host.isBlank() || (parsed.path != "" && parsed.path != "/") || parsed.query != null || parsed.ref != null) return null
         prefs.edit().putString("server_url", raw).apply()
         return raw
     }
@@ -356,7 +356,7 @@ class MainActivity : Activity() {
             } catch (e: InterruptedException) {
                 runOnUiThread { progressText.text = "Transfer cancelled. Files already sent remain in Telegram." }
             } catch (e: Exception) {
-                runOnUiThread { progressText.text = e.message ?: "Transfer failed. Check your connection and try again." }
+                runOnUiThread { progressText.text = if (cancelRequested.get()) "Transfer cancelled. Files already sent remain in Telegram." else (e.message ?: "Transfer failed. Check your connection and try again.") }
             } finally {
                 activeConnection?.disconnect()
                 activeConnection = null
