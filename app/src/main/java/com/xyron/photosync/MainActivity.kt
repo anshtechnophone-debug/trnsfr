@@ -291,13 +291,13 @@ class MainActivity : Activity() {
     private fun renderSelection() {
         val files = selectedFiles.values.toList()
         val totalBytes = files.sumOf { it.size }
-        summary.text = "\${files.size} file(s) selected • \${formatSize(totalBytes)}"
+        summary.text = "${files.size} file(s) selected • ${formatSize(totalBytes)}"
         fileList.text = if (files.isEmpty()) {
             "Your selected files will appear here."
         } else {
             files.take(100).mapIndexed { index, file ->
-                "\${index + 1}. \${file.name} (\${formatSize(file.size)})"
-            }.joinToString("\n") + if (files.size > 100) "\n…and \${files.size - 100} more" else ""
+                "${index + 1}. ${file.name} (${formatSize(file.size)})"
+            }.joinToString("\n") + if (files.size > 100) "\n…and ${files.size - 100} more" else ""
         }
         updateUploadButton()
     }
@@ -314,7 +314,7 @@ class MainActivity : Activity() {
         val total = files.sumOf { it.size }
         AlertDialog.Builder(this)
             .setTitle("Confirm one-time backup")
-            .setMessage("Send \${files.size} selected file(s), \${formatSize(total)} in total, to the private Telegram chat configured by the server owner?\n\nOnly the files listed in this selection will be sent.")
+            .setMessage("Send ${files.size} selected file(s), ${formatSize(total)} in total, to the private Telegram chat configured by the server owner?\n\nOnly the files listed in this selection will be sent.")
             .setNegativeButton("Go back", null)
             .setPositiveButton("Confirm backup") { _, _ -> startUpload(files) }
             .show()
@@ -344,14 +344,14 @@ class MainActivity : Activity() {
                         val percent = (((sent + current).toDouble() / total) * 100).toInt().coerceIn(0, 100)
                         runOnUiThread {
                             progressBar.progress = percent
-                            progressText.text = "Uploading \${index + 1}/\${files.size}: \${file.name} • $percent%"
+                            progressText.text = "Uploading ${index + 1}/${files.size}: ${file.name} • $percent%"
                         }
                     }
                     sent += file.size
                 }
                 runOnUiThread {
                     progressBar.progress = 100
-                    progressText.text = "Backup completed. \${files.size} file(s) sent."
+                    progressText.text = "Backup completed. ${files.size} file(s) sent."
                 }
             } catch (e: InterruptedException) {
                 runOnUiThread { progressText.text = "Transfer cancelled. Files already sent remain in Telegram." }
@@ -370,7 +370,7 @@ class MainActivity : Activity() {
     }
 
     private fun uploadOne(base: String, token: String, file: FileItem, onProgress: (Long) -> Unit) {
-        val boundary = "XYRON-\${System.currentTimeMillis()}-\${(0..999999).random()}"
+        val boundary = "XYRON-${System.currentTimeMillis()}-${(0..999999).random()}"
         val connection = (URL("$base/api/upload").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 20000
@@ -389,7 +389,7 @@ class MainActivity : Activity() {
                 output.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n")
                 output.writeBytes("Content-Type: application/octet-stream\r\n\r\n")
                 val input = contentResolver.openInputStream(file.uri)
-                    ?: throw IllegalStateException("Cannot read \${file.name}. Re-select this file and retry.")
+                    ?: throw IllegalStateException("Cannot read ${file.name}. Re-select this file and retry.")
                 input.use {
                     val buffer = ByteArray(64 * 1024)
                     var uploaded = 0L
