@@ -4,7 +4,7 @@ This backend pairs an Android device using a one-time code and forwards only fil
 
 ## Environment
 
-Create `/opt/xyron-photosync/.env` with:
+The file `/opt/xyron-photosync/.env` must contain:
 
 ```env
 BOT_TOKEN=your_bot_token
@@ -29,12 +29,17 @@ The bot accepts owner-only private commands:
 
 SQLite stores only pairing-code hashes and device-token hashes. Uploaded media is forwarded to Telegram and is not intentionally retained by the application. The Android app requires HTTPS and asks the user to confirm before sending.
 
-## Run
+## VPS deployment
 
-Install dependencies from `server/requirements.txt`, then run:
+The deployment layout used by the supplied systemd unit is:
 
-```bash
-uvicorn main:app --host 127.0.0.1 --port 8765
-```
+- Source: `/opt/xyron-photosync/app`
+- Virtual environment: `/opt/xyron-photosync/.venv`
+- Environment: `/opt/xyron-photosync/.env`
+- Database: `/opt/xyron-photosync/data/photosync.sqlite3`
 
-The default per-file limit is 45 MiB to stay below common Telegram Bot API upload limits. Change `MAX_FILE_BYTES` only after checking the Telegram API limits in use.
+Clone the public repository into the `app` directory, create the virtual environment, and install `server/requirements.txt`. Create a dedicated `photosync` system user, give it ownership of the source, virtual environment and data directory, and make the environment file readable only by root and the `photosync` group. Install the supplied `server/xyron-photosync.service` as `/etc/systemd/system/xyron-photosync.service`.
+
+The API listens only on `127.0.0.1:8765`. Put Caddy in front of it and use a hostname that resolves to the VPS with automatic HTTPS. The supplied `server/Caddyfile.example` demonstrates an `sslip.io` hostname; replace the example IP with the VPS public IPv4 address. Ensure inbound TCP ports 80 and 443 are allowed by the VPS firewall and provider firewall.
+
+The default per-file limit is 45 MiB. Change `MAX_FILE_BYTES` only after checking the Telegram Bot API upload limits in use.
