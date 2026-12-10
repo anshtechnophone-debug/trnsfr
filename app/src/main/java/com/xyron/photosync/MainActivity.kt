@@ -204,26 +204,58 @@ class MainActivity : ComponentActivity() {
         send.isEnabled = false
         send.text = "Sending…"
         progress.visibility = View.VISIBLE
-        progress.progress = 0
         lifecycleScope.launch {
-            var sent = 0
+            var completed = 0
             try {
-                items.forEachIndexed { index, item ->
+                val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
+                completed = items.count { prefs.getBoolean(uploadKey(it), false) }
+                progress.progress = (completed * 100 / items.size)
+                for ((index, item) in items.withIndex()) {
+                    if (prefs.getBoolean(uploadKey(item), false)) continue
                     status.text = "Sending ${index + 1}/${items.size}: ${item.name}"
-                    withContext(Dispatchers.IO) { upload(item) }
-                    sent++
-                    progress.progress = (sent * 100 / items.size)
+                    withContext(Dispatchers.IO) { uploadWithRetry(item) }
+                    check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
+                        "Uploaded, but couldn't save resume progress"
+                    }
+                    completed++
+                    progress.progress = (completed * 100 / items.size)
                 }
-                status.text = "Transfer complete. $sent files sent to Telegram."
+                status.text = "Transfer complete. $completed/${items.size} files are saved in Telegram."
                 send.text = "Send again"
             } catch (e: Exception) {
-                status.text = "Transfer stopped after $sent/${items.size} files: ${e.message ?: "network error"}"
+                status.text = "Transfer paused at $completed/${items.size}: ${e.message ?: "network error"}. Tap Retry to resume."
                 send.text = "Retry"
             } finally {
                 transferring = false
                 send.isEnabled = items.isNotEmpty()
             }
         }
+    }
+
+    private fun uploadKey(item: MediaItem): String {
+        val identity = item.uri.toString() + "|" + item.name
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(identity.toByteArray(Charsets.UTF_8))
+        return "uploaded_" + digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun uploadWithRetry(item: MediaItem) {
+        var lastError: Exception? = null
+        for (attempt in 0 until 5) {
+            try {
+                upload(item)
+                return
+            } catch (e: Exception) {
+                lastError = e
+                val retryable = e is java.io.IOException ||
+                    (e.message?.startsWith("HTTP 408") == true) ||
+                    (e.message?.startsWith("HTTP 429") == true) ||
+                    (e.message?.startsWith("HTTP 5") == true)
+                if (!retryable || attempt == 4) throw e
+                Thread.sleep(2000L * (1L shl attempt))
+            }
+        }
+        throw lastError ?: java.io.IOException("Upload failed")
     }
 
     private fun upload(item: MediaItem) {
@@ -239,7 +271,9 @@ class MainActivity : ComponentActivity() {
             val request = Request.Builder().url(apiBase + "/v1/upload").post(body).build()
             http.newCall(request).execute().use { response ->
                 val result = response.body?.string().orEmpty()
-                if (!response.isSuccessful) error("Upload failed: " + result)
+                if (!response.isSuccessful) {
+                    throw java.io.IOException("HTTP ${response.code}: " + result.take(300))
+                }
             }
         } finally { temp.delete() }
     }
