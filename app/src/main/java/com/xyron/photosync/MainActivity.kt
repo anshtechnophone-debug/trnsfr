@@ -234,8 +234,8 @@ class MainActivity : ComponentActivity() {
                             val wait = 1100L - (System.currentTimeMillis() - lastAlbumAt)
                             if (lastAlbumAt > 0L && wait > 0L) Thread.sleep(wait)
                             status.text = "Sending photo album: ${batch.size} photos…"
-                            withContext(Dispatchers.IO) { uploadBatchWithRetry(batch) }
                             lastAlbumAt = System.currentTimeMillis()
+                            withContext(Dispatchers.IO) { uploadBatchWithRetry(batch) }
                             val editor = prefs.edit()
                             batch.forEach { editor.putBoolean(uploadKey(it), true) }
                             check(editor.commit()) { "Uploaded album, but couldn't save resume progress" }
