@@ -31,7 +31,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewView: PreviewView
     private lateinit var status: TextView
     private var imageCapture: ImageCapture? = null
-    private var capturedPhoto: File? = null
     private val cameraPermission = 41
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -135,7 +134,6 @@ class MainActivity : ComponentActivity() {
         capture.takePicture(options, ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    capturedPhoto = photo
                     status.text = "Photo ready. Review it before sharing."
                     showPhotoReview(photo)
                 }
@@ -147,24 +145,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showPhotoReview(photo: File) {
+        val bitmap = BitmapFactory.decodeFile(photo.absolutePath)
         val preview = ImageView(this).apply {
             adjustViewBounds = true
-            setImageBitmap(BitmapFactory.decodeFile(photo.absolutePath))
+            setImageBitmap(bitmap)
         }
-        androidx.appcompat.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder(this)
             .setTitle("Review photo")
             .setView(preview)
             .setMessage("Share this photo only if you want to.")
             .setNegativeButton("Retake") { _, _ ->
                 photo.delete()
-                capturedPhoto = null
                 status.text = "Ready. Tap Take Photo when you choose."
             }
             .setPositiveButton("Send") { _, _ -> sharePhoto(photo) }
-            .setOnCancelListener {
-                photo.delete()
-                capturedPhoto = null
-            }
+            .setOnCancelListener { photo.delete() }
             .show()
     }
 
@@ -184,7 +179,6 @@ class MainActivity : ComponentActivity() {
         }
         status.text = "Choose Telegram and select your bot chat to send the photo."
         startActivity(Intent.createChooser(send, "Share photo"))
-        photo.deleteOnExit()
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
