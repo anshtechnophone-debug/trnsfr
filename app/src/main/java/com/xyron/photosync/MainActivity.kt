@@ -107,12 +107,13 @@ class MainActivity : ComponentActivity() {
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
-                imageCapture = ImageCapture.Builder()
+                val captureUseCase = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .build()
+                imageCapture = captureUseCase
                 provider.unbindAll()
                 provider.bindToLifecycle(
-                    this, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture
+                    this, CameraSelector.DEFAULT_BACK_CAMERA, preview, captureUseCase
                 )
                 status.text = "Ready. Tap Take Photo when you choose."
             } catch (error: Exception) {
