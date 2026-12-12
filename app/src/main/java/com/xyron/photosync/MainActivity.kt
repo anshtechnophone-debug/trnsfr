@@ -13,6 +13,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import androidx.activity.ComponentActivity
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.content.res.ColorStateList
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -84,33 +89,150 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply {
+
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(22), dp(28), dp(22), dp(24))
-            setBackgroundColor(0xFFF5F6FA.toInt())
+            setPadding(dp(22), dp(22), dp(22), dp(22))
+            setBackgroundColor(Color.rgb(247, 248, 252))
         }
-        root.addView(TextView(this).apply {
-            text = "XYRON PhotoSync"; textSize = 27f; gravity = Gravity.CENTER
-            setTextColor(0xFF17182B.toInt()); setPadding(0, dp(8), 0, dp(12))
-        }, full())
-        root.addView(TextView(this).apply {
-            text = "Send your photos and videos to your Telegram."
-            textSize = 14f; gravity = Gravity.CENTER; setTextColor(0xFF687086.toInt())
-        }, full())
+
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val mark = TextView(this).apply {
+            text = "X"
+            textSize = 25f
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(91, 76, 230), 18)
+        }
+        top.addView(mark, LinearLayout.LayoutParams(dp(52), dp(52)))
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(13), 0, 0, 0)
+        }
+        brand.addView(TextView(this).apply {
+            text = "XYRON"
+            textSize = 19f
+            letterSpacing = 0.12f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(Color.rgb(25, 29, 54))
+        })
+        brand.addView(TextView(this).apply {
+            text = "PHOTOSYNC"
+            textSize = 10f
+            letterSpacing = 0.19f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(Color.rgb(111, 116, 143))
+        })
+        top.addView(brand)
+        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        top.addView(TextView(this).apply {
+            text = "SECURE TRANSFER"
+            textSize = 9f
+            letterSpacing = 0.08f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(91, 76, 230))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(Color.rgb(237, 235, 255), 30)
+        })
+        page.addView(top)
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(34), 0, dp(22))
+        }
+        hero.addView(TextView(this).apply {
+            text = "Your memories.\nOne safe place."
+            textSize = 31f
+            lineSpacing = dp(2).toFloat()
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(Color.rgb(25, 29, 54))
+        })
+        hero.addView(TextView(this).apply {
+            text = "Back up photos and videos to your Telegram,\nwithout creating extra copies on your phone."
+            textSize = 14f
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setTextColor(Color.rgb(111, 116, 143))
+            setPadding(0, dp(12), 0, 0)
+        })
+        page.addView(hero)
+
+        val overview = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(17), dp(18), dp(17))
+            background = rounded(Color.WHITE, 22, Color.rgb(232, 234, 243))
+        }
+        val overviewText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        overviewText.addView(TextView(this).apply {
+            text = "MEDIA LIBRARY"
+            textSize = 10f
+            letterSpacing = 0.13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(126, 130, 153))
+        })
+        overviewText.addView(TextView(this).apply {
+            text = "Ready to scan"
+            textSize = 17f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(Color.rgb(35, 39, 65))
+            setPadding(0, dp(5), 0, 0)
+        })
+        overview.addView(overviewText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        overview.addView(TextView(this).apply {
+            text = "●"
+            textSize = 17f
+            setTextColor(Color.rgb(42, 181, 126))
+        })
+        page.addView(overview, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(16)
+        })
+
+        val transferCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(19), dp(18), dp(18))
+            background = rounded(Color.WHITE, 22, Color.rgb(232, 234, 243))
+        }
+        transferCard.addView(TextView(this).apply {
+            text = "TRANSFER STATUS"
+            textSize = 10f
+            letterSpacing = 0.13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(126, 130, 153))
+        })
         status = TextView(this).apply {
             text = "Requesting photo and video access…"
-            gravity = Gravity.CENTER; textSize = 14f; setPadding(0, dp(28), 0, dp(18))
-            setTextColor(0xFF34384A.toInt())
+            textSize = 14f
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setTextColor(Color.rgb(65, 69, 96))
+            setPadding(0, dp(11), 0, dp(15))
         }
-        root.addView(status, full())
+        transferCard.addView(status)
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; visibility = View.GONE
+            max = 100
+            progressTintList = ColorStateList.valueOf(Color.rgb(91, 76, 230))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.rgb(235, 235, 245))
+            visibility = View.GONE
         }
-        root.addView(progress, full())
+        transferCard.addView(progress, LinearLayout.LayoutParams(-1, dp(7)).apply {
+            bottomMargin = dp(16)
+        })
         send = Button(this).apply {
-            text = "Send"; isEnabled = false
+            text = "Preparing your library…"
+            isEnabled = false
+            isAllCaps = false
+            textSize = 15f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(91, 76, 230), 15)
+            backgroundTintList = null
+            elevation = dp(3).toFloat()
+            setPadding(dp(16), dp(7), dp(16), dp(7))
             setOnClickListener {
                 when {
                     transferring || scanning -> Unit
@@ -120,15 +242,36 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        root.addView(send, full())
-        root.addView(TextView(this).apply {
-            text = "Only media Android allows this app to access will be transferred. Nothing is sent until you tap Send."
-            textSize = 12f; gravity = Gravity.CENTER; setPadding(0, dp(16), 0, 0)
-            setTextColor(0xFF687086.toInt())
-        }, full())
-        setContentView(root)
+        transferCard.addView(send, LinearLayout.LayoutParams(-1, dp(54)))
+        page.addView(transferCard)
+
+        val note = TextView(this).apply {
+            text = "YOUR FILES STAY YOURS"
+            textSize = 10f
+            letterSpacing = 0.13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(126, 130, 153))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(24), 0, dp(8))
+        }
+        page.addView(note)
+        page.addView(TextView(this).apply {
+            text = "Nothing is uploaded until you tap the button. Only media Android allows this app to access will be transferred."
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setTextColor(Color.rgb(126, 130, 153))
+        })
+        setContentView(page)
         requestAccess()
     }
+
+    private fun rounded(color: Int, radius: Int, stroke: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            if (stroke != null) setStroke(dp(1), stroke)
+        }
 
     private fun requestAccess() {
         if (hasMediaAccess()) { scanMedia(); return }
