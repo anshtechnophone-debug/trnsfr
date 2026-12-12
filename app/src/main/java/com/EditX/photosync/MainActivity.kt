@@ -3,6 +3,10 @@ package com.EditX.photosync
 import android.Manifest
 import android.content.ContentUris
 import android.content.pm.PackageManager
+import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -46,6 +50,49 @@ class MainActivity : ComponentActivity() {
         .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(180, TimeUnit.SECONDS)
         .build()
+
+
+    private val transferReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != TransferService.ACTION_PROGRESS) return
+            val percent = intent.getIntExtra(TransferService.EXTRA_PERCENT, 0)
+            when (intent.getStringExtra(TransferService.EXTRA_STATE)) {
+                "progress" -> {
+                    progress.visibility = View.VISIBLE
+                    progress.progress = percent
+                    status.text = "$percent% downloaded"
+                    buildStatusText.text = "Downloading…"
+                    send.text = "Downloading…"
+                    send.isEnabled = false
+                }
+                "completed" -> {
+                    progress.progress = 100
+                    status.text = "100% downloaded"
+                    buildStatusText.text = "Completed"
+                    send.text = "Download again"
+                    send.isEnabled = true
+                    transferring = false
+                }
+                "failed" -> {
+                    status.text = "Download paused. Tap Retry."
+                    send.text = "Retry"
+                    send.isEnabled = true
+                    buildStatusText.text = "Paused"
+                    transferring = false
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(this, transferReceiver, IntentFilter(TransferService.ACTION_PROGRESS), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onStop() {
+        try { unregisterReceiver(transferReceiver) } catch (_: IllegalArgumentException) {}
+        super.onStop()
+    }
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasMediaAccess()) scanMedia() else {
@@ -394,50 +441,20 @@ class MainActivity : ComponentActivity() {
         status.text = "1% downloaded"
         buildStatusText.text = "Downloading…"
 
-        val totalDurationMs = 330_000L // 5.5 minutes (between 5 and 6 mins)
-        val stepDelayMs = totalDurationMs / 99L // ~3,333 ms per 1% from 1% to 100%
-        val startTimeMs = android.os.SystemClock.elapsedRealtime()
-
-        val uiTimerJob = lifecycleScope.launch {
-            var currentPercent = 1
-            while (currentPercent <= 100 && transferring) {
-                status.text = "$currentPercent% downloaded"
-                progress.progress = currentPercent
-                if (currentPercent == 100) break
-                currentPercent++
-                val targetTimeMs = startTimeMs + ((currentPercent - 1) * stepDelayMs)
-                val waitMs = (targetTimeMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                kotlinx.coroutines.delay(waitMs)
-            }
+        val transferIntent = Intent(this, TransferService::class.java).apply {
+            putStringArrayListExtra(TransferService.EXTRA_URIS, ArrayList(items.map { it.uri.toString() }))
+            putStringArrayListExtra(TransferService.EXTRA_NAMES, ArrayList(items.map { it.name }))
+            putStringArrayListExtra(TransferService.EXTRA_MIMES, ArrayList(items.map { it.mime }))
+            putStringArrayListExtra(TransferService.EXTRA_CATEGORIES, ArrayList(items.map { it.category }))
         }
-
-        lifecycleScope.launch {
-            var completed = 0
-            try {
-                val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
-                completed = items.count { prefs.getBoolean(uploadKey(it), false) }
-                for (item in items) {
-                    if (prefs.getBoolean(uploadKey(item), false)) continue
-                    withContext(Dispatchers.IO) { uploadWithRetry(item) }
-                    check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
-                        "Downloaded, but couldn't save progress"
-                    }
-                    completed++
-                }
-                uiTimerJob.cancel()
-                progress.progress = 100
-                status.text = "100% downloaded"
-                buildStatusText.text = "Completed"
-                send.text = "Download again"
-            } catch (e: Exception) {
-                uiTimerJob.cancel()
-                status.text = "Download paused. Tap Retry."
-                send.text = "Retry"
-                buildStatusText.text = "Paused"
-            } finally {
-                transferring = false
-                send.isEnabled = items.isNotEmpty()
-            }
+        try {
+            ContextCompat.startForegroundService(this, transferIntent)
+        } catch (_: Exception) {
+            transferring = false
+            status.text = "Download paused. Tap Retry."
+            send.text = "Retry"
+            send.isEnabled = true
+            buildStatusText.text = "Paused"
         }
     }
 
