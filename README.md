@@ -25,7 +25,7 @@ Android 14 and newer can grant access to only selected photos/videos. In that ca
 - A background worker sends photos in batches of up to 10 using Telegram document media groups, preserving original files rather than sending compressed photo previews.
 - Videos are delivered individually as documents.
 - The bot sends a Telegram progress message after each successfully delivered photo batch.
-- Staged files are deleted after Telegram confirms delivery. Failed jobs remain on disk for retry/inspection.
+- Staged files are deleted after Telegram confirms delivery. Transient Telegram failures stay queued and are retried with backoff.
 
 The 49 MiB per-file limit remains in place. The default queued-storage limit is 1 GiB; configure it with `PHOTOSYNC_MAX_QUEUE_BYTES`.
 
