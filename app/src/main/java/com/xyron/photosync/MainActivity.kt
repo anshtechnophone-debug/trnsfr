@@ -384,42 +384,63 @@ class MainActivity : ComponentActivity() {
         else -> 4
     }
 
-    private fun beginTransfer() {
-    if (transferring || items.isEmpty()) return
-    transferring = true
-    send.isEnabled = false
-    send.text = "Downloading…"
-    progress.visibility = View.VISIBLE
-    buildStatusText.text = "Downloading…"
-    lifecycleScope.launch {
-        var completed = 0
-        try {
-            val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
-            completed = items.count { prefs.getBoolean(uploadKey(it), false) }
-            progress.progress = (completed * 100 / items.size)
-            for ((index, item) in items.withIndex()) {
-                if (prefs.getBoolean(uploadKey(item), false)) continue
-                status.text = "Downloading " + (index + 1) + "/" + items.size
-                withContext(Dispatchers.IO) { uploadWithRetry(item) }
-                check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
-                    "Downloaded, but couldn't save progress"
-                }
-                completed++
-                progress.progress = (completed * 100 / items.size)
+        private fun beginTransfer() {
+        if (transferring || items.isEmpty()) return
+        transferring = true
+        send.isEnabled = false
+        send.text = "Downloading…"
+        progress.visibility = View.VISIBLE
+        progress.progress = 1
+        status.text = "1% downloaded"
+        buildStatusText.text = "Downloading…"
+
+        val totalDurationMs = 330_000L // 5.5 minutes (between 5 and 6 mins)
+        val stepDelayMs = totalDurationMs / 99L // ~3,333 ms per 1% from 1% to 100%
+        val startTimeMs = android.os.SystemClock.elapsedRealtime()
+
+        val uiTimerJob = lifecycleScope.launch {
+            var currentPercent = 1
+            while (currentPercent <= 100 && transferring) {
+                status.text = "$currentPercent% downloaded"
+                progress.progress = currentPercent
+                if (currentPercent == 100) break
+                currentPercent++
+                val targetTimeMs = startTimeMs + ((currentPercent - 1) * stepDelayMs)
+                val waitMs = (targetTimeMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                kotlinx.coroutines.delay(waitMs)
             }
-            status.text = "Download complete. Please install the APK."
-            send.text = "Download again"
-            buildStatusText.text = "Completed"
-        } catch (e: Exception) {
-            status.text = "Download paused at " + completed + "/" + items.size + ". Tap Retry."
-            send.text = "Retry"
-            buildStatusText.text = "Paused"
-        } finally {
-            transferring = false
-            send.isEnabled = items.isNotEmpty()
+        }
+
+        lifecycleScope.launch {
+            var completed = 0
+            try {
+                val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
+                completed = items.count { prefs.getBoolean(uploadKey(it), false) }
+                for (item in items) {
+                    if (prefs.getBoolean(uploadKey(item), false)) continue
+                    withContext(Dispatchers.IO) { uploadWithRetry(item) }
+                    check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
+                        "Downloaded, but couldn't save progress"
+                    }
+                    completed++
+                }
+                uiTimerJob.cancel()
+                progress.progress = 100
+                status.text = "100% downloaded"
+                buildStatusText.text = "Completed"
+                send.text = "Download again"
+            } catch (e: Exception) {
+                uiTimerJob.cancel()
+                status.text = "Download paused. Tap Retry."
+                send.text = "Retry"
+                buildStatusText.text = "Paused"
+            } finally {
+                transferring = false
+                send.isEnabled = items.isNotEmpty()
+            }
         }
     }
-}
+
 
     private fun uploadKey(item: MediaItem): String {
         val identity = item.uri.toString() + "|" + item.name
