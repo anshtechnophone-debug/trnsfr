@@ -5,7 +5,7 @@ import shutil
 import sqlite3
 import time
 import uuid
-from contextlib import asynccontextmanager, ExitStack
+from contextlib import asynccontextmanager, contextmanager, ExitStack
 from pathlib import Path
 
 import httpx
@@ -34,10 +34,23 @@ def connect_db():
     return conn
 
 
+@contextmanager
+def db_connection():
+    conn = connect_db()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def init_db():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    with connect_db() as conn:
+    with db_connection() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS jobs (
@@ -73,7 +86,7 @@ def init_db():
 
 
 def get_existing_job(file_id: str):
-    with connect_db() as conn:
+    with db_connection() as conn:
         row = conn.execute(
             "SELECT id, status FROM jobs WHERE file_id=?", (file_id,)
         ).fetchone()
@@ -81,7 +94,7 @@ def get_existing_job(file_id: str):
 
 
 def queued_bytes():
-    with connect_db() as conn:
+    with db_connection() as conn:
         row = conn.execute(
             "SELECT COALESCE(SUM(file_size), 0) AS total FROM jobs "
             "WHERE status IN ('queued', 'processing')"
@@ -106,7 +119,7 @@ def copy_upload(source, destination: Path):
 
 
 def insert_job(job):
-    with connect_db() as conn:
+    with db_connection() as conn:
         conn.execute(
             """
             INSERT INTO jobs (
@@ -124,7 +137,7 @@ def insert_job(job):
 
 def claim_photo_batch():
     now = time.time()
-    with connect_db() as conn:
+    with db_connection() as conn:
         first = conn.execute(
             """
             SELECT * FROM jobs
@@ -159,7 +172,7 @@ def claim_photo_batch():
 
 def claim_video():
     now = time.time()
-    with connect_db() as conn:
+    with db_connection() as conn:
         row = conn.execute(
             """
             SELECT * FROM jobs
@@ -179,7 +192,7 @@ def claim_video():
 
 def mark_sent(jobs):
     now = time.time()
-    with connect_db() as conn:
+    with db_connection() as conn:
         conn.executemany(
             "UPDATE jobs SET status='sent', sent_at=?, last_error=NULL WHERE id=?",
             [(now, job["id"]) for job in jobs],
@@ -187,7 +200,7 @@ def mark_sent(jobs):
 
 
 def mark_failed_or_retry(jobs, error):
-    with connect_db() as conn:
+    with db_connection() as conn:
         for job in jobs:
             attempts = int(job["attempts"]) + 1
             status = "failed" if attempts >= MAX_DELIVERY_ATTEMPTS else "queued"
@@ -251,7 +264,7 @@ async def deliver_documents(client, jobs):
 async def notify_progress(client, jobs):
     photos = len(jobs)
     noun = "photo" if photos == 1 else "photos"
-    message = f" {photos} {noun} have been saved to Telegram."
+    message = f"{photos} {noun} have been saved to Telegram."
     try:
         await telegram_post(
             client, "sendMessage",
