@@ -22,7 +22,7 @@ async def lifespan(app: FastAPI):
         yield
 
 
-app = FastAPI(title="XYRON Data Transfer API", lifespan=lifespan)
+app = FastAPI(title="EditX Data Transfer API", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -46,7 +46,7 @@ async def upload_media(category: str = Form(...), file: UploadFile = File(...)):
             raise HTTPException(status_code=400, detail="Empty file")
 
         await file.seek(0)
-        caption = f"XYRON Data Transfer\nCategory: {category}\nFile: {file.filename or 'media'}"
+        caption = f"EditX Data Transfer\nCategory: {category}\nFile: {file.filename or 'media'}"
         response = await app.state.telegram_client.post(
             TELEGRAM_URL,
             data={"chat_id": OWNER_CHAT_ID, "caption": caption},
