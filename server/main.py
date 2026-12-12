@@ -263,7 +263,8 @@ async def deliver_documents(client, jobs):
 async def notify_progress(client, jobs):
     photos = len(jobs)
     noun = "photo" if photos == 1 else "photos"
-    message = f"{photos} {noun} have been saved to Telegram."
+    verb = "has" if photos == 1 else "have"
+    message = f"{photos} {noun} {verb} been saved to Telegram."
     try:
         await telegram_post(
             client, "sendMessage",
