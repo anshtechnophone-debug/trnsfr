@@ -295,6 +295,12 @@ class MainActivity : ComponentActivity() {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
+    private fun serverFileId(item: MediaItem, sessionId: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest((sessionId + "|" + uploadKey(item)).toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     private fun uploadWithRetry(item: MediaItem, sessionId: String) {
         var lastError: Exception? = null
         for (attempt in 0 until 5) {
@@ -326,7 +332,7 @@ class MainActivity : ComponentActivity() {
         val fileBody = ContentUriRequestBody(contentResolver, item.uri, item.mime, mediaSize(item.uri))
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("category", item.category)
-            .addFormDataPart("file_id", uploadKey(item))
+            .addFormDataPart("file_id", serverFileId(item, sessionId))
             .addFormDataPart("session_id", sessionId)
             .addFormDataPart("file", item.name, fileBody)
             .build()
