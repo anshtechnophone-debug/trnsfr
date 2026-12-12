@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
         hero.addView(TextView(this).apply {
             text = "Your memories.\nOne safe place."
             textSize = 31f
-            lineSpacing = dp(2).toFloat()
+            setLineSpacing(dp(2).toFloat(), 1f)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setTextColor(Color.rgb(25, 29, 54))
         })
