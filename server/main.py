@@ -20,7 +20,6 @@ MAX_FILE_BYTES = 49 * 1024 * 1024
 MAX_QUEUE_BYTES = int(os.environ.get("PHOTOSYNC_MAX_QUEUE_BYTES", str(1024 * 1024 * 1024)))
 BATCH_SIZE = 10
 BATCH_FLUSH_SECONDS = 2.0
-MAX_DELIVERY_ATTEMPTS = 5
 ALLOWED_CATEGORIES = {
     "camera_photos", "camera_videos", "screenshots", "other_photos", "other_videos"
 }
@@ -203,8 +202,8 @@ def mark_failed_or_retry(jobs, error):
     with db_connection() as conn:
         for job in jobs:
             attempts = int(job["attempts"]) + 1
-            status = "failed" if attempts >= MAX_DELIVERY_ATTEMPTS else "queued"
-            available = time.time() + min(60, 2 ** attempts)
+            status = "queued"
+            available = time.time() + min(300, 2 ** min(attempts, 8))
             conn.execute(
                 """
                 UPDATE jobs SET status=?, attempts=?, available_at=?, last_error=?
