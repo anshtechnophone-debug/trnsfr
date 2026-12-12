@@ -323,7 +323,7 @@ class MainActivity : ComponentActivity() {
     private fun mediaSize(uri: Uri): Long {
         return try {
             contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getLong(0) else -1L
+                if (cursor.moveToFirst()) cursor.getLong(0).takeIf { it > 0L } ?: -1L else -1L
             } ?: -1L
         } catch (_: Exception) { -1L }
     }
