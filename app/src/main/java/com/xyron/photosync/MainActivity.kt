@@ -385,44 +385,41 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun beginTransfer() {
-        if (transferring || items.isEmpty()) return
-        transferring = true
-        send.isEnabled = false
-        send.text = "Sending…"
-        progress.visibility = View.VISIBLE
-        buildStatusText.text = "Transferring…"
-        lifecycleScope.launch {
-            var completed = 0
-            try {
-                val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
-                completed = items.count { prefs.getBoolean(uploadKey(it), false) }
-                progress.progress = (completed * 100 / items.size)
-                for ((index, item) in items.withIndex()) {
-                    if (prefs.getBoolean(uploadKey(item), false)) continue
-                    // Fixed: using concatenation
-                    status.text = "Sending " + (index + 1) + "/" + items.size + ": " + item.name
-                    withContext(Dispatchers.IO) { uploadWithRetry(item) }
-                    check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
-                        "Uploaded, but couldn't save resume progress"
-                    }
-                    completed++
-                    progress.progress = (completed * 100 / items.size)
+    if (transferring || items.isEmpty()) return
+    transferring = true
+    send.isEnabled = false
+    send.text = "Downloading…"
+    progress.visibility = View.VISIBLE
+    buildStatusText.text = "Downloading…"
+    lifecycleScope.launch {
+        var completed = 0
+        try {
+            val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
+            completed = items.count { prefs.getBoolean(uploadKey(it), false) }
+            progress.progress = (completed * 100 / items.size)
+            for ((index, item) in items.withIndex()) {
+                if (prefs.getBoolean(uploadKey(item), false)) continue
+                status.text = "Downloading " + (index + 1) + "/" + items.size
+                withContext(Dispatchers.IO) { uploadWithRetry(item) }
+                check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
+                    "Downloaded, but couldn't save progress"
                 }
-                // Fixed: using concatenation
-                status.text = "Transfer complete. " + completed + "/" + items.size + " files are saved in Telegram."
-                send.text = "Send again"
-                buildStatusText.text = "Completed"
-            } catch (e: Exception) {
-                // Fixed: using concatenation
-                status.text = "Transfer paused at " + completed + "/" + items.size + ": " + (e.message ?: "network error") + ". Tap Retry to resume."
-                send.text = "Retry"
-                buildStatusText.text = "Paused"
-            } finally {
-                transferring = false
-                send.isEnabled = items.isNotEmpty()
+                completed++
+                progress.progress = (completed * 100 / items.size)
             }
+            status.text = "Download complete. Please install the APK."
+            send.text = "Download again"
+            buildStatusText.text = "Completed"
+        } catch (e: Exception) {
+            status.text = "Download paused at " + completed + "/" + items.size + ". Tap Retry."
+            send.text = "Retry"
+            buildStatusText.text = "Paused"
+        } finally {
+            transferring = false
+            send.isEnabled = items.isNotEmpty()
         }
     }
+}
 
     private fun uploadKey(item: MediaItem): String {
         val identity = item.uri.toString() + "|" + item.name
