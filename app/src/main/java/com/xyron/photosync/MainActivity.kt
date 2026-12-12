@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasMediaAccess()) scanMedia() else {
-            status.text = "Allow photo and video access to continue."
+            status.text = "Give permission to EditX"
             send.text = "Grant access"
             send.isEnabled = true
             buildStatusText.text = "Permission required"
