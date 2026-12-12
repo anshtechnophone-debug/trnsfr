@@ -6,9 +6,9 @@ Transfer accessible photos and videos from your Android phone to your configured
 
 1. Open XYRON PhotoSync.
 2. Grant Android photo/video access when prompted.
-3. Tap **Send**. The transfer starts immediately; there is no scan button, pairing, code, or confirmation dialog.
+3. Tap **Send**. The app scans accessible media automatically and starts uploading.
 
-The app scans accessible media automatically after permission is granted. Transfer order:
+Transfer order:
 1. Camera photos
 2. Camera videos
 3. Screenshots
@@ -17,18 +17,35 @@ The app scans accessible media automatically after permission is granted. Transf
 
 Android 14 and newer can grant access to only selected photos/videos. In that case, only media Android exposes to the app can be transferred. Choose full photo/video access in Android's permission prompt to include the full accessible library.
 
-## Backend
+## Fast transfer pipeline
 
-The FastAPI backend accepts uploads at `/v1/upload` and forwards them to the configured Telegram chat. The Telegram bot token and destination chat ID stay on the VPS, not in the APK. Files are temporarily stored and deleted after delivery. Current per-file limit is 49 MiB.
+- Android streams directly from MediaStore to OkHttp; it does not create a second local cache copy.
+- Up to 6 uploads run concurrently. The limit is intentionally bounded to avoid overwhelming mobile networks and the VPS.
+- The VPS stages accepted files temporarily and stores queue metadata in SQLite (the image/video bytes are not stored inside the database).
+- A background worker sends photos in batches of up to 10 using Telegram document media groups, preserving original files rather than sending compressed photo previews.
+- Videos are delivered individually as documents.
+- The bot sends a Telegram progress message after each successfully delivered photo batch.
+- Staged files are deleted after Telegram confirms delivery. Failed jobs remain on disk for retry/inspection.
 
-Set server environment variables `BOT_TOKEN` and `OWNER_CHAT_ID`. The destination Telegram account must open the bot and press Start first.
+The 49 MiB per-file limit remains in place. The default queued-storage limit is 1 GiB; configure it with `PHOTOSYNC_MAX_QUEUE_BYTES`.
 
-Put the API behind valid HTTPS. Never expose plain HTTP publicly or commit real credentials. The current upload route has no pairing/login flow; apply server-side abuse controls such as request-size limits and rate limiting before making it broadly accessible.
+## Backend configuration
+
+Set these server environment variables:
+
+- `BOT_TOKEN`: Telegram bot token.
+- `OWNER_CHAT_ID`: destination chat ID. The destination account must open the bot and press Start first.
+- `PHOTOSYNC_DATA_DIR` (optional): persistent writable directory for SQLite and staged files. Defaults to `data` relative to the server working directory.
+- `PHOTOSYNC_MAX_QUEUE_BYTES` (optional): maximum bytes allowed in queued/processing jobs. Defaults to 1 GiB.
+
+Keep `PHOTOSYNC_DATA_DIR` on persistent disk and make it writable by the service user. Back up the SQLite database if delivery history matters. The worker starts with the FastAPI application, so run one application worker process; multiple Uvicorn worker processes would each start a delivery worker.
+
+Put the API behind valid HTTPS. Never expose plain HTTP publicly or commit real credentials. **The upload route still has no pairing/login authentication.** Before making it broadly accessible, add a device-authentication mechanism and server-side rate limiting; the queue size limit is only a storage safeguard, not authentication.
 
 ## Android
 
-The app is configured to use `https://147.135.130.116.sslip.io`. No server URL, pairing code, or device registration is required on the phone. Files are sent as Telegram documents to preserve originals. Keep the app open while the foreground transfer runs.
+The app uses `https://m9qsr.aiccloud.online`. The Telegram bot token and destination chat ID stay on the VPS, not in the APK. Keep the app open while the foreground upload runs. Once files are accepted by the VPS, Telegram delivery continues in the backend worker.
 
 ## Build
 
-GitHub Actions builds a debug APK on pushes to `main`. Download the `XYRON-PhotoSync-debug-apk` artifact from the latest successful workflow run.
+GitHub Actions builds a debug APK on pushes to `main` and pull requests targeting `main`. Download the `XYRON-PhotoSync-debug-apk` artifact from the successful workflow run.
