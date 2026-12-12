@@ -272,7 +272,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // ── All original logic below (unchanged) ────────────────────────────
+    // ── Original logic ──────────────────────────────────────────────────
 
     private fun requestAccess() {
         if (hasMediaAccess()) {
