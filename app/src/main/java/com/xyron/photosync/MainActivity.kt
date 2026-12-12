@@ -1,6 +1,7 @@
 package com.xyron.photosync
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -16,18 +17,47 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody
+import okio.BufferedSink
 import org.json.JSONObject
-import java.io.File
+import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 private data class MediaItem(val uri: Uri, val name: String, val mime: String, val category: String)
+
+private class ContentUriRequestBody(
+    private val resolver: ContentResolver,
+    private val uri: Uri,
+    private val mime: String,
+    private val length: Long
+) : RequestBody() {
+    override fun contentType() = mime.toMediaTypeOrNull()
+    override fun contentLength() = length
+
+    override fun writeTo(sink: BufferedSink) {
+        resolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count > 0) sink.write(buffer, 0, count)
+            }
+        } ?: throw IOException("Cannot read selected media: " + uri)
+    }
+}
 
 class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
@@ -37,8 +67,13 @@ class MainActivity : ComponentActivity() {
     private var scanning = false
     private var transferring = false
     private val apiBase = "https://m9qsr.aiccloud.online"
-    private val http = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS).writeTimeout(180, TimeUnit.SECONDS).build()
+    private val uploadConcurrency = 6
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(180, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasMediaAccess()) scanMedia() else {
@@ -137,12 +172,12 @@ class MainActivity : ComponentActivity() {
                 items = withContext(Dispatchers.IO) { collectMedia() }
                 val photos = items.count { it.mime.startsWith("image/") }
                 val videos = items.count { it.mime.startsWith("video/") }
-                status.text = "Ready: $photos photos and $videos videos (${items.size} files)."
+                status.text = "Ready: " + photos + " photos and " + videos + " videos (" + items.size + " files)."
                 send.text = "Send"
                 send.isEnabled = items.isNotEmpty()
                 if (items.isEmpty()) status.text = "No accessible photos or videos found."
             } catch (e: Exception) {
-                status.text = "Could not scan media: ${e.message ?: "unknown error"}"
+                status.text = "Could not scan media: " + (e.message ?: "unknown error")
                 send.text = "Retry scan"
                 send.isEnabled = true
             } finally { scanning = false }
@@ -165,8 +200,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readCollection(uri: Uri, image: Boolean, out: MutableList<MediaItem>) {
-        val columns = mutableListOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.MIME_TYPE)
+        val columns = mutableListOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE
+        )
         val pathColumn = if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
         columns.add(pathColumn)
         contentResolver.query(uri, columns.toTypedArray(), null, null, MediaStore.MediaColumns.DATE_ADDED + " ASC")?.use { c ->
@@ -205,25 +243,43 @@ class MainActivity : ComponentActivity() {
         send.text = "Sending…"
         progress.visibility = View.VISIBLE
         lifecycleScope.launch {
-            var completed = 0
+            val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
+            val pending = items.filterNot { prefs.getBoolean(uploadKey(it), false) }
+            val sessionId = prefs.getString("active_session", null) ?: UUID.randomUUID().toString().also {
+                prefs.edit().putString("active_session", it).commit()
+            }
+            val completedCounter = AtomicInteger(items.size - pending.size)
+            progress.progress = completedCounter.get() * 100 / items.size
             try {
-                val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
-                completed = items.count { prefs.getBoolean(uploadKey(it), false) }
-                progress.progress = (completed * 100 / items.size)
-                for ((index, item) in items.withIndex()) {
-                    if (prefs.getBoolean(uploadKey(item), false)) continue
-                    status.text = "Sending ${index + 1}/${items.size}: ${item.name}"
-                    withContext(Dispatchers.IO) { uploadWithRetry(item) }
-                    check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
-                        "Uploaded, but couldn't save resume progress"
-                    }
-                    completed++
-                    progress.progress = (completed * 100 / items.size)
+                val gate = Semaphore(uploadConcurrency)
+                val results = coroutineScope {
+                    pending.map { item ->
+                        async(Dispatchers.IO) {
+                            runCatching {
+                                gate.withPermit {
+                                    uploadWithRetry(item, sessionId)
+                                    check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
+                                        "Uploaded to VPS, but couldn't save local resume progress"
+                                    }
+                                    val count = completedCounter.incrementAndGet()
+                                    withContext(Dispatchers.Main) {
+                                        progress.progress = count * 100 / items.size
+                                        status.text = "Uploaded " + count + "/" + items.size + " files to the VPS queue. Telegram delivery continues in the background."
+                                    }
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
-                status.text = "Transfer complete. $completed/${items.size} files are saved in Telegram."
-                send.text = "Send again"
+                val failure = results.firstOrNull { it.isFailure }?.exceptionOrNull()
+                if (failure != null) throw failure
+                prefs.edit().remove("active_session").apply()
+                val completed = completedCounter.get()
+                status.text = "All " + completed + " files are queued. Telegram will confirm each delivered photo batch in chat."
+                send.text = "Queued"
             } catch (e: Exception) {
-                status.text = "Transfer paused at $completed/${items.size}: ${e.message ?: "network error"}. Tap Retry to resume."
+                val completed = completedCounter.get()
+                status.text = "Queued " + completed + "/" + items.size + " files. " + (e.message ?: "Network error") + ". Tap Retry to continue."
                 send.text = "Retry"
             } finally {
                 transferring = false
@@ -236,46 +292,55 @@ class MainActivity : ComponentActivity() {
         val identity = item.uri.toString() + "|" + item.name
         val digest = java.security.MessageDigest.getInstance("SHA-256")
             .digest(identity.toByteArray(Charsets.UTF_8))
-        return "uploaded_" + digest.joinToString("") { "%02x".format(it) }
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun uploadWithRetry(item: MediaItem) {
+    private fun uploadWithRetry(item: MediaItem, sessionId: String) {
         var lastError: Exception? = null
         for (attempt in 0 until 5) {
             try {
-                upload(item)
+                upload(item, sessionId)
                 return
             } catch (e: Exception) {
                 lastError = e
-                val retryable = e is java.io.IOException ||
+                val retryable = e is IOException ||
                     (e.message?.startsWith("HTTP 408") == true) ||
                     (e.message?.startsWith("HTTP 429") == true) ||
                     (e.message?.startsWith("HTTP 5") == true)
                 if (!retryable || attempt == 4) throw e
-                Thread.sleep(2000L * (1L shl attempt))
+                Thread.sleep(1000L * (1L shl attempt))
             }
         }
-        throw lastError ?: java.io.IOException("Upload failed")
+        throw lastError ?: IOException("Upload failed")
     }
 
-    private fun upload(item: MediaItem) {
-        val safeName = item.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val temp = File(cacheDir, "media_" + System.nanoTime() + "_" + safeName)
-        try {
-            contentResolver.openInputStream(item.uri)?.use { input ->
-                temp.outputStream().use { output -> input.copyTo(output) }
-            } ?: error("Cannot read " + item.name)
-            val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-                .addFormDataPart("category", item.category)
-                .addFormDataPart("file", item.name, temp.asRequestBody(item.mime.toMediaType())).build()
-            val request = Request.Builder().url(apiBase + "/v1/upload").post(body).build()
-            http.newCall(request).execute().use { response ->
-                val result = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw java.io.IOException("HTTP ${response.code}: " + result.take(300))
-                }
+    private fun mediaSize(uri: Uri): Long {
+        return try {
+            contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else -1L
+            } ?: -1L
+        } catch (_: Exception) { -1L }
+    }
+
+    private fun upload(item: MediaItem, sessionId: String) {
+        val fileBody = ContentUriRequestBody(contentResolver, item.uri, item.mime, mediaSize(item.uri))
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("category", item.category)
+            .addFormDataPart("file_id", uploadKey(item))
+            .addFormDataPart("session_id", sessionId)
+            .addFormDataPart("file", item.name, fileBody)
+            .build()
+        val request = Request.Builder().url(apiBase + "/v1/upload").post(body).build()
+        http.newCall(request).execute().use { response ->
+            val result = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IOException("HTTP " + response.code + ": " + result.take(300))
             }
-        } finally { temp.delete() }
+            val payload = try { JSONObject(result) } catch (_: Exception) { JSONObject() }
+            if (!payload.optBoolean("ok", false)) {
+                throw IOException("Server did not confirm that the file was queued")
+            }
+        }
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
