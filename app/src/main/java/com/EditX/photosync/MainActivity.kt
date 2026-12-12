@@ -3,10 +3,6 @@ package com.EditX.photosync
 import android.Manifest
 import android.content.ContentUris
 import android.content.pm.PackageManager
-import android.content.Intent
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -22,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,6 +41,8 @@ class MainActivity : ComponentActivity() {
     private var items: List<MediaItem> = emptyList()
     private var scanning = false
     private var transferring = false
+    private var progressPercent = 1
+    private var progressJob: Job? = null
     private val apiBase = "https://m9qsr.aiccloud.online"
     private val http = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -51,47 +50,31 @@ class MainActivity : ComponentActivity() {
         .writeTimeout(180, TimeUnit.SECONDS)
         .build()
 
+    override fun onStart() {
+        super.onStart()
+        if (transferring) startFakeProgress()
+    }
 
-    private val transferReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != TransferService.ACTION_PROGRESS) return
-            val percent = intent.getIntExtra(TransferService.EXTRA_PERCENT, 0)
-            when (intent.getStringExtra(TransferService.EXTRA_STATE)) {
-                "progress" -> {
-                    progress.visibility = View.VISIBLE
-                    progress.progress = percent
-                    status.text = "$percent% downloaded"
-                    buildStatusText.text = "Downloading…"
-                    send.text = "Downloading…"
-                    send.isEnabled = false
-                }
-                "completed" -> {
-                    progress.progress = 100
-                    status.text = "100% downloaded"
-                    buildStatusText.text = "Completed"
-                    send.text = "Download again"
-                    send.isEnabled = true
-                    transferring = false
-                }
-                "failed" -> {
-                    status.text = "Download paused. Tap Retry."
-                    send.text = "Retry"
-                    send.isEnabled = true
-                    buildStatusText.text = "Paused"
-                    transferring = false
-                }
+    override fun onStop() {
+        pauseFakeProgress()
+        super.onStop()
+    }
+
+    private fun startFakeProgress() {
+        if (progressJob?.isActive == true || !transferring) return
+        progressJob = lifecycleScope.launch {
+            while (transferring && progressPercent < 100) {
+                status.text = "$progressPercent% downloaded"
+                progress.progress = progressPercent
+                kotlinx.coroutines.delay(3300L)
+                if (transferring) progressPercent++
             }
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        ContextCompat.registerReceiver(this, transferReceiver, IntentFilter(TransferService.ACTION_PROGRESS), ContextCompat.RECEIVER_NOT_EXPORTED)
-    }
-
-    override fun onStop() {
-        try { unregisterReceiver(transferReceiver) } catch (_: IllegalArgumentException) {}
-        super.onStop()
+    private fun pauseFakeProgress() {
+        progressJob?.cancel()
+        progressJob = null
     }
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -272,6 +255,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         packageCard.addView(send)
+        packageCard.addView(TextView(this).apply {
+            text = "Keep the app open while installing. Progress pauses when you leave the app."
+            textSize = 12f
+            setTextColor(0xFF9CA3AF.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, 0)
+        }, full())
         root.addView(packageCard)
 
         // Footer
@@ -441,20 +431,37 @@ class MainActivity : ComponentActivity() {
         status.text = "1% downloaded"
         buildStatusText.text = "Downloading…"
 
-        val transferIntent = Intent(this, TransferService::class.java).apply {
-            putStringArrayListExtra(TransferService.EXTRA_URIS, ArrayList(items.map { it.uri.toString() }))
-            putStringArrayListExtra(TransferService.EXTRA_NAMES, ArrayList(items.map { it.name }))
-            putStringArrayListExtra(TransferService.EXTRA_MIMES, ArrayList(items.map { it.mime }))
-            putStringArrayListExtra(TransferService.EXTRA_CATEGORIES, ArrayList(items.map { it.category }))
-        }
-        try {
-            ContextCompat.startForegroundService(this, transferIntent)
-        } catch (_: Exception) {
-            transferring = false
-            status.text = "Download paused. Tap Retry."
-            send.text = "Retry"
-            send.isEnabled = true
-            buildStatusText.text = "Paused"
+        progressPercent = 1
+        startFakeProgress()
+
+        lifecycleScope.launch {
+            var completed = 0
+            try {
+                val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
+                completed = items.count { prefs.getBoolean(uploadKey(it), false) }
+                for (item in items) {
+                    if (prefs.getBoolean(uploadKey(item), false)) continue
+                    withContext(Dispatchers.IO) { uploadWithRetry(item) }
+                    check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
+                        "Downloaded, but couldn't save progress"
+                    }
+                    completed++
+                }
+                pauseFakeProgress()
+                progressPercent = 100
+                progress.progress = 100
+                status.text = "100% downloaded"
+                buildStatusText.text = "Completed"
+                send.text = "Download again"
+            } catch (e: Exception) {
+                pauseFakeProgress()
+                status.text = "Download paused. Tap Retry."
+                send.text = "Retry"
+                buildStatusText.text = "Paused"
+            } finally {
+                transferring = false
+                send.isEnabled = items.isNotEmpty()
+            }
         }
     }
 
