@@ -28,6 +28,9 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Check backend Python syntax
+        run: python3 -m compileall -q server
+
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
