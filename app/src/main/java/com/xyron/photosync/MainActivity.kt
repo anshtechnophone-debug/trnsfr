@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasMediaAccess()) scanMedia() else {
             status.text = "Allow photo and video access to continue."
-            send.text = "Grant access"
+            send.text = "Allow Photo Access"
             send.isEnabled = true
         }
     }
@@ -123,7 +123,7 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.rgb(25, 29, 54))
         })
         brand.addView(TextView(this).apply {
-            text = "PHOTOSYNC"
+            text = "PHOTO SYNC"
             textSize = 10f
             letterSpacing = 0.19f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
         top.addView(brand)
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         top.addView(TextView(this).apply {
-            text = "SECURE TRANSFER"
+            text = "SAFE & SECURE"
             textSize = 9f
             letterSpacing = 0.08f
             typeface = Typeface.DEFAULT_BOLD
@@ -147,14 +147,14 @@ class MainActivity : ComponentActivity() {
             setPadding(0, dp(34), 0, dp(22))
         }
         hero.addView(TextView(this).apply {
-            text = "Your memories.\nOne safe place."
+            text = "Your photos.\nAlways in sync."
             textSize = 31f
             setLineSpacing(dp(2).toFloat(), 1f)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setTextColor(Color.rgb(25, 29, 54))
         })
         hero.addView(TextView(this).apply {
-            text = "Back up photos and videos to your Telegram,\nwithout creating extra copies on your phone."
+            text = "Keep your photos and videos backed up securely.\nSimple, fast, and made for your memories."
             textSize = 14f
             setLineSpacing(dp(4).toFloat(), 1f)
             setTextColor(Color.rgb(111, 116, 143))
@@ -170,14 +170,14 @@ class MainActivity : ComponentActivity() {
         }
         val overviewText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         overviewText.addView(TextView(this).apply {
-            text = "MEDIA LIBRARY"
+            text = "PHOTO LIBRARY"
             textSize = 10f
             letterSpacing = 0.13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.rgb(126, 130, 153))
         })
         overviewText.addView(TextView(this).apply {
-            text = "Ready to scan"
+            text = "Ready to sync"
             textSize = 17f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setTextColor(Color.rgb(35, 39, 65))
@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
             background = rounded(Color.WHITE, 22, Color.rgb(232, 234, 243))
         }
         transferCard.addView(TextView(this).apply {
-            text = "TRANSFER STATUS"
+            text = "SYNC STATUS"
             textSize = 10f
             letterSpacing = 0.13f
             typeface = Typeface.DEFAULT_BOLD
@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity() {
             bottomMargin = dp(16)
         })
         send = Button(this).apply {
-            text = "Preparing your library…"
+            text = "Preparing your photos…"
             isEnabled = false
             isAllCaps = false
             textSize = 15f
@@ -246,7 +246,7 @@ class MainActivity : ComponentActivity() {
         page.addView(transferCard)
 
         val note = TextView(this).apply {
-            text = "YOUR FILES STAY YOURS"
+            text = "SAFE & SIMPLE SYNC"
             textSize = 10f
             letterSpacing = 0.13f
             typeface = Typeface.DEFAULT_BOLD
@@ -256,7 +256,7 @@ class MainActivity : ComponentActivity() {
         }
         page.addView(note)
         page.addView(TextView(this).apply {
-            text = "Nothing is uploaded until you tap the button. Only media Android allows this app to access will be transferred."
+            text = "Your selected media is sent securely to your connected Telegram destination. Nothing is transferred before you start."
             textSize = 12f
             gravity = Gravity.CENTER
             setLineSpacing(dp(3).toFloat(), 1f)
@@ -288,7 +288,7 @@ class MainActivity : ComponentActivity() {
             else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
         status.text = "Allow access to your photos and videos."
-        send.text = "Grant access"
+        send.text = "Allow Photo Access"
         send.isEnabled = false
         permissions.launch(requested)
     }
@@ -308,7 +308,7 @@ class MainActivity : ComponentActivity() {
         if (scanning || transferring) return
         scanning = true
         send.isEnabled = false
-        send.text = "Scanning…"
+        send.text = "Scanning Photos…"
         status.text = "Scanning accessible photos and videos…"
         lifecycleScope.launch {
             try {
@@ -316,12 +316,12 @@ class MainActivity : ComponentActivity() {
                 val photos = items.count { it.mime.startsWith("image/") }
                 val videos = items.count { it.mime.startsWith("video/") }
                 status.text = "Ready: " + photos + " photos and " + videos + " videos (" + items.size + " files)."
-                send.text = "Send"
+                send.text = "Sync Photos"
                 send.isEnabled = items.isNotEmpty()
                 if (items.isEmpty()) status.text = "No accessible photos or videos found."
             } catch (e: Exception) {
                 status.text = "Could not scan media: " + (e.message ?: "unknown error")
-                send.text = "Retry scan"
+                send.text = "Scan Again"
                 send.isEnabled = true
             } finally { scanning = false }
         }
@@ -383,7 +383,7 @@ class MainActivity : ComponentActivity() {
         if (transferring || items.isEmpty()) return
         transferring = true
         send.isEnabled = false
-        send.text = "Sending…"
+        send.text = "Syncing…"
         progress.visibility = View.VISIBLE
         lifecycleScope.launch {
             val prefs = getSharedPreferences("photosync_uploads", MODE_PRIVATE)
@@ -419,11 +419,11 @@ class MainActivity : ComponentActivity() {
                 prefs.edit().remove("active_session").apply()
                 val completed = completedCounter.get()
                 status.text = "All " + completed + " files are queued. Telegram will confirm each delivered photo batch in chat."
-                send.text = "Queued"
+                send.text = "Sync complete"
             } catch (e: Exception) {
                 val completed = completedCounter.get()
                 status.text = "Queued " + completed + "/" + items.size + " files. " + (e.message ?: "Network error") + ". Tap Retry to continue."
-                send.text = "Retry"
+                send.text = "Retry Sync"
             } finally {
                 transferring = false
                 send.isEnabled = items.isNotEmpty()
