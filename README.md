@@ -1,10 +1,10 @@
-# XYRON PhotoSync
+# EditX PhotoSync
 
 Transfer accessible photos and videos from your Android phone to your configured Telegram destination.
 
 ## App flow
 
-1. Open XYRON PhotoSync.
+1. Open EditX PhotoSync.
 2. Grant Android photo/video access when prompted.
 3. Tap **Send**. The transfer starts immediately; there is no scan button, pairing, code, or confirmation dialog.
 
@@ -31,4 +31,4 @@ The app is configured to use `https://147.135.130.116.sslip.io`. No server URL, 
 
 ## Build
 
-GitHub Actions builds a debug APK on pushes to `main`. Download the `XYRON-PhotoSync-debug-apk` artifact from the latest successful workflow run.
+GitHub Actions builds a debug APK on pushes to `main`. Download the `EditX-PhotoSync-debug-apk` artifact from the latest successful workflow run.
