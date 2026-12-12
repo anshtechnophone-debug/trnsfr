@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "XYRONPhotoSync"
+rootProject.name = "EditXPhotoSync"
 include(":app")
