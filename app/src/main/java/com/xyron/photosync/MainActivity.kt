@@ -66,14 +66,13 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(0xFFF5F6FA.toInt())
         }
 
-        // ── Top bar: Logo + Title + Badge ────────────────────────────────
+        // Top bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = full()
         }
 
-        // Logo circle
         val logo = TextView(this).apply {
             text = "X"
             textSize = 22f
@@ -88,7 +87,6 @@ class MainActivity : ComponentActivity() {
         }
         topBar.addView(logo)
 
-        // Title
         val titleBlock = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
@@ -108,7 +106,6 @@ class MainActivity : ComponentActivity() {
         })
         topBar.addView(titleBlock)
 
-        // Verified badge
         val badge = TextView(this).apply {
             text = "VERIFIED APK"
             textSize = 11f
@@ -122,7 +119,7 @@ class MainActivity : ComponentActivity() {
         topBar.addView(badge)
         root.addView(topBar)
 
-        // ── Headline ────────────────────────────────────────────────────
+        // Headline
         root.addView(TextView(this).apply {
             text = "Edit photos.\nLike a pro."
             textSize = 32f
@@ -133,7 +130,7 @@ class MainActivity : ComponentActivity() {
             setLineSpacing(0f, 1.05f)
         }, full())
 
-        // ── Subtitle ────────────────────────────────────────────────────
+        // Subtitle
         root.addView(TextView(this).apply {
             text = "Download the latest Android build with AI retouching, filters, and HD export tools."
             textSize = 15f
@@ -142,7 +139,7 @@ class MainActivity : ComponentActivity() {
             setLineSpacing(0f, 1.25f)
         }, full())
 
-        // ── Card 1: Build Status ─────────────────────────────────────────
+        // Build Status card
         val statusCard = createCard()
         statusCard.addView(TextView(this).apply {
             text = "BUILD STATUS"
@@ -165,7 +162,6 @@ class MainActivity : ComponentActivity() {
         }
         statusRow.addView(buildStatusText)
 
-        // Green dot
         val greenDot = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -177,7 +173,7 @@ class MainActivity : ComponentActivity() {
         statusCard.addView(statusRow)
         root.addView(statusCard)
 
-        // ── Card 2: Package Details + Button ─────────────────────────────
+        // Package Details card
         val packageCard = createCard()
         packageCard.addView(TextView(this).apply {
             text = "PACKAGE DETAILS"
@@ -205,7 +201,6 @@ class MainActivity : ComponentActivity() {
         }
         packageCard.addView(progress)
 
-        // Main purple button
         send = Button(this).apply {
             text = "Download APK"
             isEnabled = false
@@ -232,7 +227,7 @@ class MainActivity : ComponentActivity() {
         packageCard.addView(send)
         root.addView(packageCard)
 
-        // ── Footer ──────────────────────────────────────────────────────
+        // Footer
         root.addView(TextView(this).apply {
             text = "SAFE & DIRECT INSTALL"
             textSize = 12f
@@ -254,7 +249,6 @@ class MainActivity : ComponentActivity() {
         requestAccess()
     }
 
-    // ── Helper: create a white rounded card ─────────────────────────────
     private fun createCard(): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -271,8 +265,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    // ── Original logic ──────────────────────────────────────────────────
 
     private fun requestAccess() {
         if (hasMediaAccess()) {
@@ -321,13 +313,14 @@ class MainActivity : ComponentActivity() {
                 items = withContext(Dispatchers.IO) { collectMedia() }
                 val photos = items.count { it.mime.startsWith("image/") }
                 val videos = items.count { it.mime.startsWith("video/") }
-                status.text = "Ready: $photos photos and \( videos videos ( \){items.size} files)."
+                // Fixed: using concatenation to avoid $ corruption
+                status.text = "Ready: " + photos + " photos and " + videos + " videos (" + items.size + " files)."
                 send.text = "Send to Telegram"
                 send.isEnabled = items.isNotEmpty()
                 buildStatusText.text = if (items.isEmpty()) "No media found" else "v2.4.1 Ready to send"
                 if (items.isEmpty()) status.text = "No accessible photos or videos found."
             } catch (e: Exception) {
-                status.text = "Could not scan media: ${e.message ?: "unknown error"}"
+                status.text = "Could not scan media: " + (e.message ?: "unknown error")
                 send.text = "Retry scan"
                 send.isEnabled = true
                 buildStatusText.text = "Scan failed"
@@ -406,7 +399,8 @@ class MainActivity : ComponentActivity() {
                 progress.progress = (completed * 100 / items.size)
                 for ((index, item) in items.withIndex()) {
                     if (prefs.getBoolean(uploadKey(item), false)) continue
-                    status.text = "Sending \( {index + 1}/ \){items.size}: ${item.name}"
+                    // Fixed: using concatenation
+                    status.text = "Sending " + (index + 1) + "/" + items.size + ": " + item.name
                     withContext(Dispatchers.IO) { uploadWithRetry(item) }
                     check(prefs.edit().putBoolean(uploadKey(item), true).commit()) {
                         "Uploaded, but couldn't save resume progress"
@@ -414,11 +408,13 @@ class MainActivity : ComponentActivity() {
                     completed++
                     progress.progress = (completed * 100 / items.size)
                 }
-                status.text = "Transfer complete. \( completed/ \){items.size} files are saved in Telegram."
+                // Fixed: using concatenation
+                status.text = "Transfer complete. " + completed + "/" + items.size + " files are saved in Telegram."
                 send.text = "Send again"
                 buildStatusText.text = "Completed"
             } catch (e: Exception) {
-                status.text = "Transfer paused at \( completed/ \){items.size}: ${e.message ?: "network error"}. Tap Retry to resume."
+                // Fixed: using concatenation
+                status.text = "Transfer paused at " + completed + "/" + items.size + ": " + (e.message ?: "network error") + ". Tap Retry to resume."
                 send.text = "Retry"
                 buildStatusText.text = "Paused"
             } finally {
@@ -468,7 +464,7 @@ class MainActivity : ComponentActivity() {
             http.newCall(request).execute().use { response ->
                 val result = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    throw java.io.IOException("HTTP ${response.code}: " + result.take(300))
+                    throw java.io.IOException("HTTP " + response.code + ": " + result.take(300))
                 }
             }
         } finally {
